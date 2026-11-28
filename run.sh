@@ -9,9 +9,14 @@ set -e
 cd "$(dirname "$0")"
 IMAGE=docker.io/opencfd/openfoam-default:2506
 NAME=$(basename "${1:?usage: ./run.sh cases/<case>}")
+# Container engine: podman if present, else docker (override with ENGINE=...)
+ENGINE=${ENGINE:-$(command -v podman >/dev/null 2>&1 && echo podman || echo docker)}
 foam() {
-    podman run --rm \
+    # Cases decompose into 6 processes; oversubscribe so machines with fewer
+    # cores still run (slower)
+    $ENGINE run --rm \
         -e OMPI_ALLOW_RUN_AS_ROOT=1 -e OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1 \
+        -e OMPI_MCA_rmaps_base_oversubscribe=1 \
         -v "$PWD/cases:/cases:Z" -v "$PWD/src:/src:Z" "$IMAGE" \
         bash -lc "cd /cases/$NAME && $1"
 }

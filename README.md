@@ -4,6 +4,34 @@ Adjoint shape optimisation (OpenFOAM, ESI line) with a browser viewer in
 which the user paints, on the 3D surface, where the shape may deform and how
 strongly. Changes between optimisation cycles are shown in the same viewer.
 
+## Quick start
+
+Needs: Linux (or WSL2), podman or docker, Python 3 (standard library only),
+a recent browser. OpenFOAM itself runs in the official ESI container
+(`docker.io/opencfd/openfoam-default:2506`, pulled on first run, ~1 GB).
+
+    git clone https://github.com/xtenone/adjoint-paint.git
+    cd adjoint-paint
+    ./run.sh cases/sphere-drag      # optimise (8 cycles), see run times below
+    tools/export_all.sh             # results -> viewer/data/
+    python3 server/app.py           # open http://localhost:8500/
+
+The viewer shows nothing until at least one case has been run and exported.
+`./run.sh` picks podman, else docker (`ENGINE=docker ./run.sh ...` to force).
+With docker, files written by the container in `cases/` belong to root.
+
+Run times on an 8-core laptop-class CPU (Ryzen 7 4800U, 6 processes):
+
+| case | cells | cycles | time |
+|---|---|---|---|
+| `pipe-bend` | 30 k | 5 | ~1 min |
+| `sbend-tutorial` | 48 k (2D) | 5 | ~3 min |
+| `sphere-drag`, `sphere-rear` | 173 k | 8 | ~30 min |
+
+To try painting: open a case in the viewer, pick *Toegestaan*, spray where
+the shape may change (saved to `cases/<case>/paint.json`), then run that
+case again and export.
+
 ## Layout
 
 - `cases/` — OpenFOAM cases
