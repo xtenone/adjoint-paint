@@ -1,6 +1,10 @@
 #!/bin/sh
-# Run a case inside the OpenFOAM (ESI) container.
+# Run a case with OpenFOAM v2512 (ESI).
 # Usage: ./run.sh cases/<case>
+#
+# Uses an OpenFOAM installation that is already sourced in this shell
+# (WM_PROJECT_DIR set), else the official container through podman or docker.
+# Force a choice with ENGINE=native|podman|docker.
 #
 # Cases with an Allrun.pre (mesh generation) get their paint turned into
 # control-point bounds between Allrun.pre and Allrun; that step runs on the
@@ -9,16 +13,40 @@ set -e
 cd "$(dirname "$0")"
 IMAGE=docker.io/opencfd/openfoam-default:2512
 NAME=$(basename "${1:?usage: ./run.sh cases/<case>}")
-# Container engine: podman if present, else docker (override with ENGINE=...)
-ENGINE=${ENGINE:-$(command -v podman >/dev/null 2>&1 && echo podman || echo docker)}
+if [ -z "$ENGINE" ]; then
+    if [ -n "$WM_PROJECT_DIR" ]; then
+        ENGINE=native
+    elif command -v podman >/dev/null 2>&1; then
+        ENGINE=podman
+    else
+        ENGINE=docker
+    fi
+fi
+if [ "$ENGINE" = native ]; then
+    [ -n "$WM_PROJECT_DIR" ] || { echo "run.sh: ENGINE=native but no OpenFOAM sourced" >&2; exit 1; }
+    case "$WM_PROJECT_VERSION" in
+        *2512*) ;;
+        *) echo "run.sh: warning: OpenFOAM $WM_PROJECT_VERSION, the cases are set up for v2512" >&2 ;;
+    esac
+    echo "run.sh: native OpenFOAM $WM_PROJECT_VERSION"
+else
+    echo "run.sh: $ENGINE, $IMAGE"
+fi
+
+# Cases decompose into 6 processes; oversubscribe so machines with fewer
+# cores still run (slower)
+export OMPI_MCA_rmaps_base_oversubscribe=1
 foam() {
-    # Cases decompose into 6 processes; oversubscribe so machines with fewer
-    # cores still run (slower)
-    $ENGINE run --rm \
-        -e OMPI_ALLOW_RUN_AS_ROOT=1 -e OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1 \
-        -e OMPI_MCA_rmaps_base_oversubscribe=1 \
-        -v "$PWD/cases:/cases:Z" -v "$PWD/src:/src:Z" "$IMAGE" \
-        bash -lc "cd /cases/$NAME && $1"
+    if [ "$ENGINE" = native ]; then
+        (cd "cases/$NAME" && bash -c "$1")
+    else
+        # cases/ and src/ keep their relative layout (/cases, /src)
+        $ENGINE run --rm \
+            -e OMPI_ALLOW_RUN_AS_ROOT=1 -e OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1 \
+            -e OMPI_MCA_rmaps_base_oversubscribe=1 \
+            -v "$PWD/cases:/cases:Z" -v "$PWD/src:/src:Z" "$IMAGE" \
+            bash -lc "cd /cases/$NAME && $1"
+    fi
 }
 if [ -x "cases/$NAME/Allrun.pre" ]; then
     foam "./Allclean && ./Allrun.pre"
