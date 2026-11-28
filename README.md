@@ -1,6 +1,6 @@
 # adjoint-paint
 
-Adjoint shape optimisation (OpenFOAM, ESI line) with a browser viewer in
+Adjoint shape optimisation (OpenFOAM v2512, ESI line) with a browser viewer in
 which the user paints, on the 3D surface, where the shape may deform and how
 strongly. Changes between optimisation cycles are shown in the same viewer.
 
@@ -8,7 +8,7 @@ strongly. Changes between optimisation cycles are shown in the same viewer.
 
 Needs: Linux (or WSL2), podman or docker, Python 3 (standard library only),
 a recent browser. OpenFOAM itself runs in the official ESI container
-(`docker.io/opencfd/openfoam-default:2506`, pulled on first run, ~1 GB).
+(`docker.io/opencfd/openfoam-default:2512`, pulled on first run, ~1 GB).
 
     git clone https://github.com/xtenone/adjoint-paint.git
     cd adjoint-paint
@@ -79,7 +79,7 @@ case again and export.
 Results land in the case directory (`processor*/`, `optimisation/`, logs).
 To view them, reconstruct and export:
 
-    podman run --rm -v $PWD/cases:/cases:Z docker.io/opencfd/openfoam-default:2506 \
+    podman run --rm -v $PWD/cases:/cases:Z docker.io/opencfd/openfoam-default:2512 \
         bash -lc 'cd /cases/sphere-drag && reconstructPar'
     tools/export_all.sh
 
@@ -127,5 +127,6 @@ the cases use 14x8x8. *Priority* paint is stored but not used yet.
 ## Licence
 
 GPL-3.0 (see `LICENSE`). The files under `cases/sbend-tutorial/` are taken
-from the OpenFOAM (ESI, v2506) tutorials, which are also GPL-3.0.
+from the OpenFOAM (ESI, v2506) tutorials, which are also GPL-3.0; the
+cases run on v2512.
 `viewer/vendor/` contains three.js (MIT, see `viewer/vendor/three-LICENSE`).

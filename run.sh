@@ -7,7 +7,7 @@
 # host because the OpenFOAM image has no Python.
 set -e
 cd "$(dirname "$0")"
-IMAGE=docker.io/opencfd/openfoam-default:2506
+IMAGE=docker.io/opencfd/openfoam-default:2512
 NAME=$(basename "${1:?usage: ./run.sh cases/<case>}")
 # Container engine: podman if present, else docker (override with ENGINE=...)
 ENGINE=${ENGINE:-$(command -v podman >/dev/null 2>&1 && echo podman || echo docker)}

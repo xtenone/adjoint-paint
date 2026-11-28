@@ -4,7 +4,8 @@ cd "${0%/*}" || exit                                # Run from this directory
 #------------------------------------------------------------------------------
 
 # Morphing-box constraint that applies the paint (src/paintedConstraint)
-wmake libso /src/paintedConstraint > log.wmake 2>&1 || { echo "wmake failed, see log.wmake"; exit 1; }
+wclean /src/paintedConstraint > log.wmake 2>&1
+wmake libso /src/paintedConstraint >> log.wmake 2>&1 || { echo "wmake failed, see log.wmake"; exit 1; }
 
 restore0Dir
 
