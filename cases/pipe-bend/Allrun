@@ -15,4 +15,6 @@ runParallel $(getApplication)
 
 runParallel cumulativeDisplacement
 
+runApplication reconstructPar
+
 #------------------------------------------------------------------------------
