@@ -6,19 +6,35 @@ strongly. Changes between optimisation cycles are shown in the same viewer.
 
 ## Quick start
 
-Needs: Linux (or WSL2), podman or docker, Python 3 (standard library only),
-a recent browser. OpenFOAM itself runs in the official ESI container
-(`docker.io/opencfd/openfoam-default:2512`, pulled on first run, ~1 GB).
+Needs: Linux (or WSL2), Python 3 (standard library only), a recent browser,
+and OpenFOAM v2512 (ESI) — either installed and sourced in your shell, or
+podman/docker, in which case the official container
+(`docker.io/opencfd/openfoam-default:2512`, ~1 GB) is pulled on first run.
 
     git clone https://github.com/xtenone/adjoint-paint.git
     cd adjoint-paint
-    ./run.sh cases/sphere-drag      # optimise (8 cycles), see run times below
+    ./run.sh cases/pipe-bend        # optimise, see run times below
+    tools/check_results.py          # compare with the reference results
     tools/export_all.sh             # results -> viewer/data/
     python3 server/app.py           # open http://localhost:8500/
 
-The viewer shows nothing until at least one case has been run and exported.
-`./run.sh` picks podman, else docker (`ENGINE=docker ./run.sh ...` to force).
-With docker, files written by the container in `cases/` belong to root.
+`./run.sh` uses a sourced OpenFOAM if there is one (`WM_PROJECT_DIR` set),
+else podman, else docker; `ENGINE=native|podman|docker ./run.sh ...` forces
+it. A native run builds the constraint library into your
+`$FOAM_USER_LIBBIN`. With docker, files the container writes in `cases/`
+belong to root. The viewer shows nothing until a case has been run and
+exported.
+
+### Checking a run
+
+`tools/check_results.py [case ...]` prints the objective of every cycle next
+to `tools/reference_results.json` (v2512 runs, 6 processes) and ends with
+PASS or FAIL. The first cycle is a flow solution on the initial shape and
+must match to 1e-4; later cycles may drift up to 0.5 %, since round-off
+differences between machines are carried through the optimisation (repeat
+runs on one machine already differ by about 1e-7). For the sphere, the first
+cycle is also a physics check: Cd = 1.0955 at Re = 100, against about 1.09 in
+the literature.
 
 Run times on an 8-core laptop-class CPU (Ryzen 7 4800U, 6 processes):
 
@@ -45,7 +61,8 @@ case again and export.
     below that of the sphere (ISQP with a `partialVolume` constraint)
   - `sphere-rear/` — the same with paint: only the rear half is allowed to
     deform (test case with a predictable outcome)
-- `run.sh` — runs a case inside the `opencfd/openfoam-default` container (podman)
+- `run.sh` — runs a case with a sourced OpenFOAM or in the
+  `opencfd/openfoam-default` container
 - `tools/make_pipe_mesh.py` — writes the O-grid `blockMeshDict` for `pipe-bend`
 - `tools/make_sphere_mesh.py` — writes the six-block spherical-shell
   `blockMeshDict` for `sphere-drag` (body and far field projected onto spheres)
@@ -57,6 +74,8 @@ case again and export.
 - `src/paintedConstraint/` — OpenFOAM library with the `painted`
   morphing-box constraint that applies those bounds
 - `tools/export_all.sh` — exports every finished case to `viewer/data/`
+- `tools/check_results.py`, `tools/reference_results.json` — compare a run
+  with the reference results
 - `tools/publish.sh` — copies a view-only viewer plus data to any static
   web directory
 - `viewer/` — browser viewer (three.js): steps through the cycles, colours
