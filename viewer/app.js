@@ -689,7 +689,14 @@ async function loadCase(id) {
 
 async function init() {
   resize();
-  const cases = await (await fetch('data/index.json', { cache: 'no-cache' })).json();
+  const res = await fetch('data/index.json', { cache: 'no-cache' });
+  const cases = res.ok ? await res.json() : [];
+  if (!cases.length) {
+    $('title').textContent = 'Nog geen resultaten';
+    $('stats').innerHTML = 'Draai eerst een case en exporteer de resultaten:<br>'
+      + '<code>./run.sh cases/sphere-drag</code><br><code>tools/export_all.sh</code>';
+    return;
+  }
   const sel = $('case');
   for (const c of cases) sel.add(new Option(c.title, c.id));
   const wanted = new URL(location.href).searchParams.get('case');
