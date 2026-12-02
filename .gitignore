@@ -15,3 +15,4 @@ src/*/Make/linux64*/
 cases/*/.paint.json-*
 cases/*/.boxes.json-*
 cases/*/constant/.dynamicMeshDict-*
+projects/

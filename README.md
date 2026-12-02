@@ -89,6 +89,8 @@ case again and export.
   - *priority* — where the optimisation should take larger steps
 - `server/app.py` — serves the viewer and stores paint per case in
   `cases/<case>/paint.json` (standard library only)
+- `tools/project.py`, `tools/stl.py` — STL projects and their export for
+  another OpenFOAM case
 - `deploy/` — podman Quadlet unit for the server and its installer
 
 ## Running
@@ -160,6 +162,41 @@ Box types (*Soort*, *Ligging*):
   at the control point's radius. OpenFOAM keeps z absolute in the box but
   adds the origin's z when mapping back, so the origin's z must be 0, and θ
   runs from −180° to 180°, which puts the seam on the −x side of the axis.
+
+## STL projects: boxes and paint for your own case
+
+For a case that has its own mesh and setup, the viewer works from an STL
+of the surface to optimise (*STL-project*, needs the viewer server):
+
+1. *Nieuw uit STL*: upload the STL. It must lie in the case's coordinates
+   and length unit. The project is stored in `projects/<name>/` (not in
+   git) with one box around the surface.
+2. Paint, and make or edit boxes as for the cases above (*Box uit verf*
+   included). *Max. verplaatsing bij 100 % verf* is how far a control
+   point painted fully *allowed* may move.
+3. Save the boxes, then *Exporteer* (into `projects/<name>/export/` and,
+   when filled in, into a case directory under the server's export root)
+   or *Download zip*.
+
+The export holds `constant/dynamicMeshDict`, `system/paintBounds` (when
+paint or box limits restrict something) and `adjoint-paint/` with a
+README, the `optimisationDict` entries and the source of the
+`paintedConstraint` library. Writing into a case keeps a file that was not
+made by adjoint-paint as `<name>.orig` first, and removes an older
+generated `paintBounds` when nothing is restricted any more. Paint acts
+through the control points, so the STL has to describe the same surface as
+the case's patch, not the same mesh: tested on the sphere, bounds from the
+STL match those from the OpenFOAM patch to 1e-6 (STL stores 32-bit
+floats).
+
+The export root is a directory given to the server; exports can only go
+into OpenFOAM cases (directories with `system/controlDict`) below it:
+
+    python3 server/app.py --export-root ~/OpenFOAM/cases
+    deploy/install.sh 8500 ~/OpenFOAM/cases
+
+From the command line: `tools/project.py projects/<name> --export <case>`
+or `--zip <file>`.
 
 ## How paint reaches the optimisation
 
