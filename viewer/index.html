@@ -49,6 +49,38 @@
       <p id="saveState" class="muted"></p>
     </section>
 
+    <details id="boxPanel">
+      <summary>Vervormingsboxen</summary>
+      <div class="row boxbar">
+        <select id="boxSel" aria-label="Box"></select>
+        <button id="boxAdd" type="button" title="Nieuwe box om het oppervlak">+ Nieuw</button>
+        <button id="boxDel" type="button">Verwijder</button>
+      </div>
+      <label class="check"><input id="showLattice" type="checkbox" checked> Rooster tonen</label>
+      <div id="boxForm">
+        <label class="name">Naam <input id="bName" maxlength="64" spellcheck="false"></label>
+        <table class="boxgrid">
+          <tr><th></th><th>x · u</th><th>y · v</th><th>z · w</th></tr>
+          <tr><th>Onder <span class="unit"></span></th><td><input data-f="lower" data-a="0" type="number" step="any"></td><td><input data-f="lower" data-a="1" type="number" step="any"></td><td><input data-f="lower" data-a="2" type="number" step="any"></td></tr>
+          <tr><th>Boven <span class="unit"></span></th><td><input data-f="upper" data-a="0" type="number" step="any"></td><td><input data-f="upper" data-a="1" type="number" step="any"></td><td><input data-f="upper" data-a="2" type="number" step="any"></td></tr>
+          <tr><th>Punten</th><td><input data-f="nCPs" data-a="0" type="number" min="2" max="60"></td><td><input data-f="nCPs" data-a="1" type="number" min="2" max="60"></td><td><input data-f="nCPs" data-a="2" type="number" min="2" max="60"></td></tr>
+          <tr><th>Graad</th><td><input data-f="degree" data-a="0" type="number" min="1" max="5"></td><td><input data-f="degree" data-a="1" type="number" min="1" max="5"></td><td><input data-f="degree" data-a="2" type="number" min="1" max="5"></td></tr>
+          <tr><th>Richting vast</th><td><input data-f="confineMovement" data-a="0" type="checkbox"></td><td><input data-f="confineMovement" data-a="1" type="checkbox"></td><td><input data-f="confineMovement" data-a="2" type="checkbox"></td></tr>
+          <tr><th>Lagen vast, min</th><td><input data-s="uMin" type="number" min="0"></td><td><input data-s="vMin" type="number" min="0"></td><td><input data-s="wMin" type="number" min="0"></td></tr>
+          <tr><th>Lagen vast, max</th><td><input data-s="uMax" type="number" min="0"></td><td><input data-s="vMax" type="number" min="0"></td><td><input data-s="wMax" type="number" min="0"></td></tr>
+        </table>
+        <label class="check"><input id="bBoundary" type="checkbox"> Buitenste laag overal vast</label>
+      </div>
+      <p id="boxInfo" class="muted"></p>
+      <p id="boxWarn" class="warn"></p>
+      <div class="row buttons">
+        <button id="boxSave" type="button">Opslaan</button>
+        <button id="boxGen" type="button" title="Schrijft constant/dynamicMeshDict in de case op de server">Schrijf naar case</button>
+        <button id="boxDl" type="button" title="Download dynamicMeshDict">Download</button>
+      </div>
+      <p id="boxState" class="muted"></p>
+    </details>
+
     <section class="display">
       <label>Kleur
         <select id="colorMode">

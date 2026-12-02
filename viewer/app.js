@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from './vendor/OrbitControls.js';
+import { createBoxEditor } from './boxeditor.js';
 
 const $ = (id) => document.getElementById(id);
 const nl = (v, digits = 3) => v.toLocaleString('nl-NL', { maximumFractionDigits: digits, minimumFractionDigits: digits });
@@ -28,6 +29,14 @@ camera.add(keyLight);  // light follows the view, so the side you look at is alw
 
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
+
+// Morphing boxes: shown in the scene, edited in the panel (viewer/boxeditor.js)
+const boxEditor = createBoxEditor({
+  $, nl, scene, camera,
+  getData: () => data,
+  modelRadius: () => modelRadius,
+  onBoxesChanged: () => boxesChanged(),
+});
 
 function resize() {
   const w = view.clientWidth, h = view.clientHeight;
@@ -183,7 +192,8 @@ function updateColors() {
   if (mode === 'allowed' || mode === 'priority' || mode === 'effective') {
     const w = mode === 'effective' ? effectiveAllowed() : paint[mode];
     const hue = mode === 'priority' ? colPriority : colAllowed;
-    for (let v = 0; v < n; v++) c.copy(colMid).lerp(hue, w[v]).toArray(col.array, 3 * v);
+    // overlapping boxes add up, so the effective value can pass 1: colour it as 1
+    for (let v = 0; v < n; v++) c.copy(colMid).lerp(hue, Math.min(w[v], 1)).toArray(col.array, 3 * v);
   } else if (mode === 'none' || !scales[mode]) {
     for (let v = 0; v < n; v++) colMid.toArray(col.array, 3 * v);
   } else {
@@ -203,7 +213,7 @@ function updateColors() {
   const bar = cb.querySelector('.bar');
   if (mode === 'allowed' || mode === 'priority' || mode === 'effective') {
     bar.style.background = `linear-gradient(90deg, ${css('--div-mid')}, ${css(mode === 'priority' ? '--seq-priority' : '--seq-allowed')})`;
-    const maxD = data.box && data.box.maxDisplacement;
+    const maxD = (data.boxes && data.boxes[0] && data.boxes[0].maxDisplacement) || (data.box && data.box.maxDisplacement);
     $('cbMin').textContent = '0 %'; $('cbMid').textContent = '';
     $('cbMax').textContent = mode !== 'priority' && maxD ? `100 % = ${nl(maxD, 2)} ${data.unit}` : '100 %';
     $('cbLeft').textContent = mode === 'priority' ? 'geen voorkeur' : 'vast';
@@ -341,7 +351,8 @@ function buildTable() {
 // control points (weighted by their B-spline basis at each point), and the
 // effective 'allowed' of a point is the basis-weighted sum of those weights.
 const FIXED_BELOW = 0.05;  // same as tools/paint_to_bounds.py
-let support = null;        // per point: { cp: Int32Array, w: Float64Array } or null outside the box
+let support = null;        // per point: { cp: Int32Array, w: Float64Array } or null outside all boxes
+let supportCPs = 0;        // control points of all boxes together
 let effectiveBuf = new Float32Array(0);
 
 function basisFn(u, n, p, kv) {
@@ -357,40 +368,85 @@ function basisFn(u, n, p, kv) {
   return N.subarray(0, n);
 }
 
-function buildSupport() {
-  support = null;
-  effectiveBuf = new Float32Array(data.nPoints);
-  const opt = [...$('colorMode').options].find((o) => o.value === 'effective');
-  opt.hidden = !data.box;
-  if (!data.box) return;
-  const { n: [nu, nv, nw], degree, knots, param } = data.box;
-  support = [];
-  for (let v = 0; v < data.nPoints; v++) {
-    if (param[3 * v] < 0) { support.push(null); continue; }
-    const bu = basisFn(param[3 * v], nu, degree[0], knots[0]);
-    const bv = basisFn(param[3 * v + 1], nv, degree[1], knots[1]);
-    const bw = basisFn(param[3 * v + 2], nw, degree[2], knots[2]);
-    const cp = [], w = [];
-    for (let k = 0; k < nw; k++) {
-      if (!bw[k]) continue;
-      for (let j = 0; j < nv; j++) {
-        if (!bv[j]) continue;
-        for (let i = 0; i < nu; i++) {
-          if (!bu[i]) continue;
-          cp.push(i + j * nu + k * nu * nv);
-          w.push(bu[i] * bv[j] * bw[k]);
-        }
+function supportPush(sup, v, cpOffset, bu, bv, bw, n) {
+  const [nu, nv, nw] = n;
+  for (let k = 0; k < nw; k++) {
+    if (!bw[k]) continue;
+    for (let j = 0; j < nv; j++) {
+      if (!bv[j]) continue;
+      for (let i = 0; i < nu; i++) {
+        if (!bu[i]) continue;
+        (sup[v] ||= { cp: [], w: [] });
+        sup[v].cp.push(cpOffset + i + j * nu + k * nu * nv);
+        sup[v].w.push(bu[i] * bv[j] * bw[k]);
       }
     }
-    support.push({ cp: Int32Array.from(cp), w: Float64Array.from(w) });
   }
+}
+
+// Parametric coordinate along one axis: sum N_i(u) axis_i = x (monotone)
+function invertAxis(x, axis, p, kv) {
+  let lo = 0, hi = 1;
+  for (let it = 0; it < 50; it++) {
+    const mid = 0.5 * (lo + hi);
+    const N = basisFn(mid, axis.length, p, kv);
+    let f = 0;
+    for (let i = 0; i < axis.length; i++) f += N[i] * axis[i];
+    if (f < x) lo = mid; else hi = mid;
+  }
+  return 0.5 * (lo + hi);
+}
+
+// Support of every surface point: which control points (numbered box after
+// box, as the design variables) move it, and with what basis weight.
+// Uses the box editor's boxes when available, so edits show at once.
+function buildSupport() {
+  support = null;
+  supportCPs = 0;
+  effectiveBuf = new Float32Array(data.nPoints);
+  const lats = boxEditor.lattices();
+  const exported = data.boxes || (data.box ? [data.box] : []);
+  const opt = [...$('colorMode').options].find((o) => o.value === 'effective');
+  opt.hidden = !lats && !exported.length;
+  if (opt.hidden) return;
+  const sup = new Array(data.nPoints).fill(null);
+  let offset = 0;
+  if (lats) {
+    const scale = data.unitScale || 1, P = data.cycles[0].positions;
+    for (const L of lats) {
+      for (let v = 0; v < data.nPoints; v++) {
+        const pt = [P[3 * v] / scale, P[3 * v + 1] / scale, P[3 * v + 2] / scale];
+        if (![0, 1, 2].every((a) => pt[a] >= L.axes[a][0] && pt[a] <= L.axes[a][L.axes[a].length - 1])) continue;
+        const b = [0, 1, 2].map((a) => basisFn(invertAxis(pt[a], L.axes[a], L.degree[a], L.knots[a]), L.n[a], L.degree[a], L.knots[a]));
+        supportPush(sup, v, offset, b[0], b[1], b[2], L.n);
+      }
+      offset += L.n[0] * L.n[1] * L.n[2];
+    }
+  } else {
+    for (const B of exported) {
+      const { n, degree, knots, param } = B;
+      for (let v = 0; v < data.nPoints; v++) {
+        if (param[3 * v] < 0) continue;
+        const b = [0, 1, 2].map((a) => basisFn(param[3 * v + a], n[a], degree[a], knots[a]));
+        supportPush(sup, v, offset, b[0], b[1], b[2], n);
+      }
+      offset += n[0] * n[1] * n[2];
+    }
+  }
+  support = sup.map((s) => (s ? { cp: Int32Array.from(s.cp), w: Float64Array.from(s.w) } : null));
+  supportCPs = offset;
+}
+
+let supportTimer = null;
+function boxesChanged() {
+  clearTimeout(supportTimer);
+  supportTimer = setTimeout(() => { buildSupport(); updateColors(); }, 250);
 }
 
 function effectiveAllowed() {
   const out = effectiveBuf, a = paint.allowed;
   if (!support || !a.some((v) => v > 0)) { out.fill(1); return out; }  // nothing painted: unrestricted
-  const [nu, nv, nw] = data.box.n;
-  const num = new Float64Array(nu * nv * nw), den = new Float64Array(nu * nv * nw);
+  const num = new Float64Array(supportCPs), den = new Float64Array(supportCPs);
   for (let v = 0; v < data.nPoints; v++) {
     const s = support[v];
     if (!s) continue;
@@ -618,7 +674,19 @@ canvas.addEventListener('pointerdown', (e) => {
   pick(e);
   startStroke();
 });
-canvas.addEventListener('pointermove', (e) => { if (tool !== 'view' && data && activePointers.size <= 1) pick(e); });
+canvas.addEventListener('pointermove', (e) => {
+  if (!data) return;
+  if (tool !== 'view') { if (activePointers.size <= 1) pick(e); return; }
+  if (activePointers.size) return;   // rotating
+  const r = canvas.getBoundingClientRect();
+  const label = boxEditor.hover(e, new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1));
+  tooltip.hidden = !label;
+  if (label) {
+    tooltip.textContent = label;
+    tooltip.style.left = e.clientX + 12 + 'px';
+    tooltip.style.top = e.clientY - 28 + 'px';
+  }
+});
 for (const type of ['pointerup', 'pointercancel']) {
   canvas.addEventListener(type, (e) => { activePointers.delete(e.pointerId); endStroke(); });
 }
@@ -678,8 +746,9 @@ async function loadCase(id) {
   $('title').textContent = data.title;
   $('slider').max = data.cycles.length;
   buildScene();
-  buildSupport();
   await loadPaint(id);
+  await boxEditor.load(id, api);
+  buildSupport();
   buildCharts();
   buildTable();
   updateBrushLabels();

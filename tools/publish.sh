@@ -6,7 +6,7 @@ set -e
 TARGET=${1:?usage: tools/publish.sh <target dir>}
 cd "$(dirname "$0")/.."
 mkdir -p "$TARGET/vendor"
-cp viewer/index.html viewer/app.js viewer/style.css "$TARGET/"
+cp viewer/index.html viewer/app.js viewer/boxeditor.js viewer/style.css "$TARGET/"
 cp viewer/vendor/* "$TARGET/vendor/"
 tools/export_all.sh "$TARGET/data"
 echo "published to $TARGET"

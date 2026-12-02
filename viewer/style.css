@@ -102,3 +102,22 @@ label.slider output { min-width: 46px; text-align: right; font-variant-numeric: 
 .row.buttons { margin-top: 10px; flex-wrap: wrap; gap: 6px; }
 .row.buttons button { flex: 1; font-size: 13px; }
 #view.painting { cursor: none; }
+
+/* box editor */
+#boxPanel summary { cursor: pointer; font-weight: 600; }
+#boxPanel .boxbar { margin-top: 10px; }
+#boxPanel .boxbar select { flex: 1; min-width: 0; }
+#boxPanel label.name { margin-top: 10px; }
+#boxPanel input[type=number], #boxPanel label.name input {
+  font: inherit; font-size: 13px; color: var(--text-primary); background: var(--page);
+  border: 1px solid var(--border); border-radius: 4px; padding: 3px 5px; width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+#boxPanel label.name input { flex: 1; }
+table.boxgrid { margin-top: 8px; table-layout: fixed; }
+table.boxgrid th, table.boxgrid td { border: 0; padding: 2px 3px; text-align: center; }
+table.boxgrid th:first-child { text-align: left; width: 34%; font-weight: 500; color: var(--text-secondary); }
+table.boxgrid tr:first-child th { color: var(--text-muted); font-weight: 500; }
+table.boxgrid .unit { color: var(--text-muted); font-weight: 400; }
+p.warn { color: #fab219; }
+p.warn:empty, #boxInfo:empty { display: none; }
