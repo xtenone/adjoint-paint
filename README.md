@@ -133,6 +133,15 @@ initial position. A bound of 0 on one side makes it one-sided, e.g. x min 0:
 only in +x. Box limits, paint and regions stack; the strictest wins. Bounds
 act per axis of the box (x, y, z), not along the surface normal.
 
+*Box uit verf* makes a box from the *allowed* paint: the bounding box of
+the painted points (≥ 5 %), widened on each side by the paint's
+`maxDisplacement` (room to deform; without a `paintDict` a quarter of the
+painted size) plus two lattice spacings, so the fixed outer layer stays
+clear of the painted part. The lattice is uniform, with *Afstanden over
+verf* spacings (default 4) across the largest painted extent. By default it
+replaces the existing boxes. Unpainted surface inside the box stays fixed
+through the paint, as before.
+
 The boxes are stored in `cases/<case>/boxes.json`; `tools/boxes.py` turns
 them into `constant/dynamicMeshDict` (also done by `./run.sh`). Without
 `boxes.json` they are read from the existing `dynamicMeshDict`. *Download*
