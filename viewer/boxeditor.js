@@ -84,6 +84,37 @@ export function allowance(b, weights, paintMax) {
   return out;
 }
 
+// A box around the painted ('allowed' >= FIXED_BELOW) part of the surface:
+// the painted bounding box plus, per side, room to deform (paintMax, else a
+// quarter of the painted size) and two lattice spacings, so the fixed outer
+// layer stays clear of the painted part. The lattice is uniform with
+// `spans` spacings across the largest painted extent. pos in display units
+// (divided by s), result in case units; null if nothing is painted.
+export function boxFromPaint(pos, allowed, s, spans, paintMax) {
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  let painted = 0;
+  for (let v = 0; v < allowed.length; v++) {
+    if (!(allowed[v] >= FIXED_BELOW)) continue;
+    painted++;
+    for (let a = 0; a < 3; a++) {
+      lo[a] = Math.min(lo[a], pos[3 * v + a] / s); hi[a] = Math.max(hi[a], pos[3 * v + a] / s);
+    }
+  }
+  const ext = [0, 1, 2].map((a) => hi[a] - lo[a]);
+  const size = Math.max(...ext);
+  if (!painted || !(size > 0)) return null;
+  const h = size / spans;
+  const room = paintMax || 0.25 * size;
+  const r = (x) => +x.toPrecision(4);
+  const box = { lower: [], upper: [], nCPs: [], painted };
+  for (let a = 0; a < 3; a++) {
+    const n = Math.min(40, Math.max(4, Math.round((Math.max(ext[a], h) + 2 * (room + 2 * h)) / h) + 1));
+    const half = (n - 1) * h / 2, c = (lo[a] + hi[a]) / 2;   // keep the spacing h
+    box.lower.push(r(c - half)); box.upper.push(r(c + half)); box.nCPs.push(n);
+  }
+  return box;
+}
+
 const overlaps = (a, b) => [0, 1, 2].every((x) => a.lower[x] < b.upper[x] && b.lower[x] < a.upper[x]);
 
 export function createBoxEditor(ctx) {
@@ -177,7 +208,7 @@ export function createBoxEditor(ctx) {
     $('bMaxDisp').value = b.maxDisplacement == null ? '' : +(b.maxDisplacement * s).toPrecision(6);
     $('bMaxDisp').disabled = !editable;
     fillRegion();
-    for (const id of ['bName', 'bBoundary', 'boxAdd', 'boxDel', 'boxSave', 'boxGen', 'boxDl']) $(id).disabled = !editable;
+    for (const id of ['bName', 'bBoundary', 'boxAdd', 'boxFromPaint', 'fpSpans', 'fpReplace', 'boxDel', 'boxSave', 'boxGen', 'boxDl']) $(id).disabled = !editable;
     $('boxDel').disabled = !editable || model.boxes.length < 2;
     info();
   }
@@ -367,6 +398,27 @@ export function createBoxEditor(ctx) {
     sel = model.boxes.length - 1;
     changed();
     fillForm();
+  });
+  $('boxFromPaint').addEventListener('click', () => {
+    const d = ctx.getData(), spans = Number($('fpSpans').value);
+    if (!Number.isInteger(spans) || spans < 2 || spans > 20) { state('Afstanden over verf: een geheel getal van 2 tot 20.'); return; }
+    const f = boxFromPaint(d.cycles[0].positions, ctx.getPaint().allowed, scale(), spans, ctx.paintMax());
+    if (!f) { state('Niets geverfd als toegestaan: eerst spuiten met Toegestaan.'); return; }
+    const replace = $('fpReplace').checked;
+    if (replace) model.boxes = [];
+    let k = 1;
+    while (model.boxes.some((b) => b.name === `paintBox${k}`)) k++;
+    model.boxes.push({
+      name: `paintBox${k}`, type: 'cartesian', definition: 'axisAligned',
+      lower: f.lower, upper: f.upper, nCPs: f.nCPs, degree: [3, 3, 3], confineMovement: [false, false, false],
+      confineBoundaryControlPoints: true, confineSlices: Object.fromEntries(FACES.map((fc) => [fc, 0])),
+      maxDisplacement: null, regions: [],
+    });
+    sel = model.boxes.length - 1;
+    rsel = 0;
+    changed();
+    fillForm();
+    state(`${model.boxes[sel].name} gemaakt om ${f.painted} geverfde punten${replace ? ', bestaande boxen vervangen' : ''}. Nog niet opgeslagen.`);
   });
   $('boxDel').addEventListener('click', () => {
     if (model.boxes.length < 2) return;

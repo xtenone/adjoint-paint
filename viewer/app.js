@@ -35,6 +35,8 @@ const boxEditor = createBoxEditor({
   $, nl, scene, camera,
   getData: () => data,
   modelRadius: () => modelRadius,
+  getPaint: () => paint,
+  paintMax: () => paintMax(),
   onBoxesChanged: () => boxesChanged(),
 });
 
@@ -443,6 +445,12 @@ function boxesChanged() {
   supportTimer = setTimeout(() => { buildSupport(); updateColors(); }, 250);
 }
 
+// maxDisplacement of system/paintDict (case units), null without one
+function paintMax() {
+  const B = data && data.boxes && data.boxes[0];
+  return B && B.maxDisplacement ? B.maxDisplacement / (data.unitScale || 1) : null;
+}
+
 function effectiveAllowed() {
   const out = effectiveBuf, a = paint.allowed;
   const boxes = boxEditor.boxes();
@@ -463,13 +471,11 @@ function effectiveAllowed() {
   // per control point: how far it may move, as tools/paint_to_bounds.py
   const allow = new Float64Array(supportCPs);
   if (boxes) {
-    const scale = data.unitScale || 1;
-    const B = data.boxes && data.boxes[0];
-    const paintMax = B && B.maxDisplacement ? B.maxDisplacement / scale : null;
+    const pMax = paintMax();
     let off = 0;
     for (const b of boxes) {
       const n = b.nCPs[0] * b.nCPs[1] * b.nCPs[2];
-      allow.set(allowance(b, weights && weights.subarray(off, off + n), paintMax), off);
+      allow.set(allowance(b, weights && weights.subarray(off, off + n), pMax), off);
       off += n;
     }
   } else {

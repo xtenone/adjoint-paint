@@ -56,6 +56,11 @@
         <button id="boxAdd" type="button" title="Nieuwe box om het oppervlak">+ Nieuw</button>
         <button id="boxDel" type="button">Verwijder</button>
       </div>
+      <div class="row boxbar">
+        <button id="boxFromPaint" type="button" title="Box om het als toegestaan geverfde deel, met ruimte om te vervormen">Box uit verf</button>
+        <label class="name">Afstanden over verf <input id="fpSpans" type="number" min="2" max="20" value="4"></label>
+      </div>
+      <label class="check"><input id="fpReplace" type="checkbox" checked> Bestaande boxen vervangen</label>
       <label class="check"><input id="showLattice" type="checkbox" checked> Rooster tonen</label>
       <div id="boxForm">
         <label class="name">Naam <input id="bName" maxlength="64" spellcheck="false"></label>
