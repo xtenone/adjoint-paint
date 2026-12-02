@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from './vendor/OrbitControls.js';
-import { createBoxEditor } from './boxeditor.js';
+import { createBoxEditor, allowance } from './boxeditor.js';
 
 const $ = (id) => document.getElementById(id);
 const nl = (v, digits = 3) => v.toLocaleString('nl-NL', { maximumFractionDigits: digits, minimumFractionDigits: digits });
@@ -218,7 +218,7 @@ function updateColors() {
     $('cbMax').textContent = mode !== 'priority' && maxD ? `100 % = ${nl(maxD, 2)} ${data.unit}` : '100 %';
     $('cbLeft').textContent = mode === 'priority' ? 'geen voorkeur' : 'vast';
     $('cbRight').textContent = mode === 'priority' ? 'sterke voorkeur'
-      : mode === 'effective' && !paint.allowed.some((v) => v > 0) ? 'niets geschilderd: alles vrij' : 'vrij';
+      : 'vrij';
   } else {
     bar.style.background = '';
     const m = scales[mode] || 0;
@@ -445,21 +445,40 @@ function boxesChanged() {
 
 function effectiveAllowed() {
   const out = effectiveBuf, a = paint.allowed;
-  if (!support || !a.some((v) => v > 0)) { out.fill(1); return out; }  // nothing painted: unrestricted
-  const num = new Float64Array(supportCPs), den = new Float64Array(supportCPs);
-  for (let v = 0; v < data.nPoints; v++) {
-    const s = support[v];
-    if (!s) continue;
-    for (let k = 0; k < s.cp.length; k++) { num[s.cp[k]] += s.w[k] * a[v]; den[s.cp[k]] += s.w[k]; }
+  const boxes = boxEditor.boxes();
+  const painted = a.some((v) => v > 0);
+  const limited = boxes && boxes.some((b) => b.maxDisplacement != null || (b.regions || []).length);
+  if (!support || (!painted && !limited)) { out.fill(1); return out; }  // unrestricted
+  // paint averaged onto the control points (weighted by their basis)
+  let weights = null;
+  if (painted) {
+    const num = new Float64Array(supportCPs), den = new Float64Array(supportCPs);
+    for (let v = 0; v < data.nPoints; v++) {
+      const s = support[v];
+      if (!s) continue;
+      for (let k = 0; k < s.cp.length; k++) { num[s.cp[k]] += s.w[k] * a[v]; den[s.cp[k]] += s.w[k]; }
+    }
+    weights = num.map((n, c) => (den[c] > 1e-12 ? n / den[c] : 0));
   }
-  for (let c = 0; c < num.length; c++) {
-    const w = den[c] > 1e-12 ? num[c] / den[c] : 0;
-    num[c] = w < FIXED_BELOW ? 0 : w;  // as tools/paint_to_bounds.py: weak control points are fixed
+  // per control point: how far it may move, as tools/paint_to_bounds.py
+  const allow = new Float64Array(supportCPs);
+  if (boxes) {
+    const scale = data.unitScale || 1;
+    const B = data.boxes && data.boxes[0];
+    const paintMax = B && B.maxDisplacement ? B.maxDisplacement / scale : null;
+    let off = 0;
+    for (const b of boxes) {
+      const n = b.nCPs[0] * b.nCPs[1] * b.nCPs[2];
+      allow.set(allowance(b, weights && weights.subarray(off, off + n), paintMax), off);
+      off += n;
+    }
+  } else {
+    for (let c = 0; c < supportCPs; c++) allow[c] = weights[c] < FIXED_BELOW ? 0 : weights[c];
   }
   for (let v = 0; v < data.nPoints; v++) {
     const s = support[v];
     let e = 0;
-    if (s) for (let k = 0; k < s.cp.length; k++) e += s.w[k] * num[s.cp[k]];
+    if (s) for (let k = 0; k < s.cp.length; k++) e += s.w[k] * allow[s.cp[k]];
     out[v] = e;
   }
   return out;

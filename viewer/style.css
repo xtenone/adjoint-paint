@@ -121,3 +121,7 @@ table.boxgrid tr:first-child th { color: var(--text-muted); font-weight: 500; }
 table.boxgrid .unit { color: var(--text-muted); font-weight: 400; }
 p.warn { color: #fab219; }
 p.warn:empty, #boxInfo:empty { display: none; }
+#boxPanel h3 { font-size: 13px; font-weight: 600; margin: 14px 0 0; color: var(--text-primary); }
+#boxPanel select#regMode { flex: 1; }
+#regForm.empty { display: none; }
+#regBounds.off { opacity: 0.35; }

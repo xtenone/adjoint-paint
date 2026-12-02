@@ -35,6 +35,55 @@ function cpState(b, i, j, k) {
   return nConf ? 'partial' : 'free';
 }
 
+// Displacement bounds per control point and axis, as design_bounds() in
+// tools/paint_to_bounds.py: box maxDisplacement, paint (weights * paintMax,
+// weights may be null) and regions, strictest wins. Relative to the initial
+// position, case units; lo === hi === 0 means fixed. OpenFOAM's own
+// confinement (outer layer, slices, directions) also counts as fixed here.
+const FIXED_BELOW = 0.05;   // as tools/paint_to_bounds.py
+export function designBounds(b, weights, paintMax) {
+  const [nu, nv, nw] = b.nCPs;
+  const n = nu * nv * nw;
+  const lo = new Float64Array(3 * n), hi = new Float64Array(3 * n);
+  for (let cp = 0; cp < n; cp++) {
+    const i = cp % nu, j = Math.floor(cp / nu) % nv, k = Math.floor(cp / (nu * nv));
+    const l = [-Infinity, -Infinity, -Infinity], h = [Infinity, Infinity, Infinity];
+    if (b.maxDisplacement != null) for (let a = 0; a < 3; a++) { l[a] = -b.maxDisplacement; h[a] = b.maxDisplacement; }
+    if (weights) {
+      const w = weights[cp] < FIXED_BELOW ? 0 : weights[cp];
+      for (let a = 0; a < 3; a++) { l[a] = Math.max(l[a], -w * paintMax); h[a] = Math.min(h[a], w * paintMax); }
+    }
+    for (const r of b.regions || []) {
+      if (i < r.i[0] || i > r.i[1] || j < r.j[0] || j > r.j[1] || k < r.k[0] || k > r.k[1]) continue;
+      for (let a = 0; a < 3; a++) {
+        if (r.mode === 'fixed') { l[a] = 0; h[a] = 0; continue; }
+        if (r.lower[a] != null) l[a] = Math.max(l[a], r.lower[a]);
+        if (r.upper[a] != null) h[a] = Math.min(h[a], r.upper[a]);
+      }
+    }
+    const st = cpState(b, i, j, k);
+    for (let a = 0; a < 3; a++) {
+      if (st === 'fixed' || b.confineMovement[a] || h[a] - l[a] <= 0) { l[a] = 0; h[a] = 0; }
+      lo[3 * cp + a] = l[a]; hi[3 * cp + a] = h[a];
+    }
+  }
+  return { lo, hi };
+}
+
+// How far a control point may move at most, as a fraction of ref (0..1);
+// without a reference any movable point counts as 1
+export function allowance(b, weights, paintMax) {
+  const { lo, hi } = designBounds(b, weights, paintMax);
+  const ref = paintMax || b.maxDisplacement;
+  const out = new Float64Array(lo.length / 3);
+  for (let cp = 0; cp < out.length; cp++) {
+    let m = 0;
+    for (let a = 0; a < 3; a++) m = Math.max(m, hi[3 * cp + a], -lo[3 * cp + a]);
+    out[cp] = m === 0 ? 0 : ref ? Math.min(1, m / ref) : 1;
+  }
+  return out;
+}
+
 const overlaps = (a, b) => [0, 1, 2].every((x) => a.lower[x] < b.upper[x] && b.lower[x] < a.upper[x]);
 
 export function createBoxEditor(ctx) {
@@ -47,6 +96,7 @@ export function createBoxEditor(ctx) {
   let caseId = null;
   let editable = false;
   let pickables = [];        // THREE.Points per box, for hover
+  let rsel = 0;              // selected region of the selected box
 
   const scale = () => ctx.getData().unitScale || 1;   // display units per case unit
   const unit = () => ctx.getData().unit;
@@ -73,12 +123,17 @@ export function createBoxEditor(ctx) {
       const [nu, nv, nw] = b.nCPs;
       const pos = new Float32Array(nu * nv * nw * 3), col = new Float32Array(nu * nv * nw * 3);
       const ijk = [];
+      const { lo: blo, hi: bhi } = designBounds(b, null, 0);
       let c = 0;
       for (let k = 0; k < nw; k++) for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) {
         pos.set([L.axes[0][i] * s, L.axes[1][j] * s, L.axes[2][k] * s], 3 * c);
-        const st = cpState(b, i, j, k);
+        const ax = [0, 1, 2].map((a) => [blo[3 * c + a], bhi[3 * c + a]]);
+        const nFixed = ax.filter(([l, h]) => l === 0 && h === 0).length;
+        // orange: some direction fixed, or limited on one side only
+        const limited = ax.some(([l, h]) => (l === 0) !== (h === 0) || Number.isFinite(l) !== Number.isFinite(h));
+        const st = nFixed === 3 ? 'fixed' : nFixed || limited ? 'partial' : 'free';
         (st === 'fixed' ? COL_FIXED : st === 'partial' ? COL_PART : COL_FREE).toArray(col, 3 * c);
-        ijk.push([i, j, k, st]);
+        ijk.push([i, j, k, st, ax]);
         c++;
       }
       const g = new THREE.BufferGeometry();
@@ -119,9 +174,41 @@ export function createBoxEditor(ctx) {
       el.disabled = !editable;
     }
     $('bBoundary').checked = b.confineBoundaryControlPoints;
+    $('bMaxDisp').value = b.maxDisplacement == null ? '' : +(b.maxDisplacement * s).toPrecision(6);
+    $('bMaxDisp').disabled = !editable;
+    fillRegion();
     for (const id of ['bName', 'bBoundary', 'boxAdd', 'boxDel', 'boxSave', 'boxGen', 'boxDl']) $(id).disabled = !editable;
     $('boxDel').disabled = !editable || model.boxes.length < 2;
     info();
+  }
+
+  function fillRegion() {
+    const b = model.boxes[sel], s = scale();
+    b.regions = b.regions || [];
+    rsel = Math.min(rsel, Math.max(0, b.regions.length - 1));
+    const rs = $('regSel');
+    rs.innerHTML = '';
+    b.regions.forEach((r, n) => rs.add(new Option(
+      `${n + 1}: i ${r.i[0]}–${r.i[1]}, j ${r.j[0]}–${r.j[1]}, k ${r.k[0]}–${r.k[1]} · ${r.mode === 'fixed' ? 'vast' : 'begrensd'}`, n)));
+    rs.value = rsel;
+    const r = b.regions[rsel];
+    $('regForm').classList.toggle('empty', !r);
+    $('regAdd').disabled = !editable;
+    $('regDel').disabled = !editable || !r;
+    if (!r) return;
+    for (const el of document.querySelectorAll('#regForm [data-r]')) {
+      el.value = r[el.dataset.r][+el.dataset.e];
+      el.max = b.nCPs['ijk'.indexOf(el.dataset.r)] - 1;
+      el.disabled = !editable;
+    }
+    $('regMode').value = r.mode;
+    $('regMode').disabled = !editable;
+    $('regBounds').classList.toggle('off', r.mode === 'fixed');
+    for (const el of document.querySelectorAll('#regForm [data-b]')) {
+      const v = r[el.dataset.b][+el.dataset.a];
+      el.value = v == null ? '' : +(v * s).toPrecision(6);
+      el.disabled = !editable || r.mode === 'fixed';
+    }
   }
 
   function info() {
@@ -186,6 +273,7 @@ export function createBoxEditor(ctx) {
       b.nCPs[a] = v;
       // keep fixed slices possible
       for (const face of FACES.filter((fc) => fc[0] === 'uvw'[a])) b.confineSlices[face] = Math.min(b.confineSlices[face], Math.floor(v / 2));
+      for (const r of b.regions || []) { const key = 'ijk'[a]; r[key] = [Math.min(r[key][0], v - 1), Math.min(r[key][1], v - 1)]; }
     } else if (f === 'degree') {
       if (!Number.isInteger(v) || v < 1 || v > 5 || v > b.nCPs[a] - 1) return false;
       b.degree[a] = v;
@@ -206,6 +294,45 @@ export function createBoxEditor(ctx) {
     });
   }
   $('bBoundary').addEventListener('change', (e) => { model.boxes[sel].confineBoundaryControlPoints = e.target.checked; changed(); });
+  $('bMaxDisp').addEventListener('change', (e) => {
+    const v = e.target.value === '' ? null : Number(e.target.value) / scale();
+    if (v === null || (Number.isFinite(v) && v > 0)) { model.boxes[sel].maxDisplacement = v; changed(); } else fillForm();
+  });
+
+  // regions
+  $('regSel').addEventListener('change', (e) => { rsel = +e.target.value; fillRegion(); });
+  $('regAdd').addEventListener('click', () => {
+    const b = model.boxes[sel];
+    b.regions.push({ i: [0, b.nCPs[0] - 1], j: [0, b.nCPs[1] - 1], k: [0, b.nCPs[2] - 1], mode: 'fixed', lower: [null, null, null], upper: [null, null, null] });
+    rsel = b.regions.length - 1;
+    changed();
+    fillRegion();
+  });
+  $('regDel').addEventListener('click', () => {
+    model.boxes[sel].regions.splice(rsel, 1);
+    rsel = Math.max(0, rsel - 1);
+    changed();
+    fillRegion();
+  });
+  for (const el of document.querySelectorAll('#regForm [data-r]')) {
+    el.addEventListener('change', () => {
+      const b = model.boxes[sel], r = b.regions[rsel];
+      const a = 'ijk'.indexOf(el.dataset.r), e = +el.dataset.e, v = Number(el.value);
+      const rng = [...r[el.dataset.r]];
+      rng[e] = v;
+      if (Number.isInteger(v) && v >= 0 && v <= b.nCPs[a] - 1 && rng[0] <= rng[1]) { r[el.dataset.r] = rng; changed(); }
+      fillRegion();
+    });
+  }
+  $('regMode').addEventListener('change', (e) => { model.boxes[sel].regions[rsel].mode = e.target.value; changed(); fillRegion(); });
+  for (const el of document.querySelectorAll('#regForm [data-b]')) {
+    el.addEventListener('change', () => {
+      const r = model.boxes[sel].regions[rsel], key = el.dataset.b, a = +el.dataset.a;
+      const v = el.value === '' ? null : Number(el.value) / scale();
+      if (v === null || (Number.isFinite(v) && (key === 'lower' ? v <= 0 : v >= 0))) { r[key][a] = v; changed(); }
+      fillRegion();
+    });
+  }
   $('bName').addEventListener('change', (e) => {
     const name = e.target.value.trim();
     if (/^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(name) && !model.boxes.some((b, i) => i !== sel && b.name === name)) {
@@ -217,7 +344,7 @@ export function createBoxEditor(ctx) {
       state('Naam: begin met een letter, alleen letters, cijfers en _, en uniek.');
     }
   });
-  $('boxSel').addEventListener('change', (e) => { sel = +e.target.value; rebuild3D(); fillForm(); });
+  $('boxSel').addEventListener('change', (e) => { sel = +e.target.value; rsel = 0; rebuild3D(); fillForm(); });
   $('showLattice').addEventListener('change', rebuild3D);
 
   $('boxAdd').addEventListener('click', () => {
@@ -235,6 +362,7 @@ export function createBoxEditor(ctx) {
       lower: lo.map((x, a) => +(x - pad[a]).toPrecision(6)), upper: hi.map((x, a) => +(x + pad[a]).toPrecision(6)),
       nCPs: [8, 8, 8], degree: [3, 3, 3], confineMovement: [false, false, false],
       confineBoundaryControlPoints: true, confineSlices: Object.fromEntries(FACES.map((f) => [f, 0])),
+      maxDisplacement: null, regions: [],
     });
     sel = model.boxes.length - 1;
     changed();
@@ -284,9 +412,16 @@ export function createBoxEditor(ctx) {
     const hit = ray.intersectObjects(pickables, false)[0];
     if (!hit) return null;
     const { box, ijk } = hit.object.userData;
-    const [i, j, k, st] = ijk[hit.index];
-    const label = { fixed: 'vast', partial: 'deels vast', free: 'beweegbaar' }[st];
-    return `${box.name} (i ${i}, j ${j}, k ${k}): ${label}`;
+    const [i, j, k, st, ax] = ijk[hit.index];
+    if (st === 'fixed') return `${box.name} (i ${i}, j ${j}, k ${k}): vast`;
+    const s = scale(), f = (x) => (x > 0 ? '+' : x < 0 ? '−' : '') + nl(Math.abs(x) * s, 2);
+    const txt = ax.map(([l, h], a) => {
+      const c = 'xyz'[a];
+      if (l === 0 && h === 0) return `${c} vast`;
+      if (!Number.isFinite(l) && !Number.isFinite(h)) return `${c} vrij`;
+      return `${c} ${Number.isFinite(l) ? f(l) : '−∞'} … ${Number.isFinite(h) ? f(h) : '+∞'}`;
+    });
+    return `${box.name} (i ${i}, j ${j}, k ${k}): ${txt.join(', ')} ${unit()}`;
   }
 
   // ------------------------------------------------------------ load
@@ -320,6 +455,7 @@ export function createBoxEditor(ctx) {
     load,
     hover,
     lattices: () => (model ? model.boxes.map(lattice) : null),
+    boxes: () => (model ? model.boxes : null),
     clear: () => { model = null; group.clear(); pickables = []; },
   };
 }
