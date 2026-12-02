@@ -126,6 +126,13 @@ B-spline degree per direction, confined directions, the fixed outer layer
 and the number of fixed slices from each face. It warns when boxes overlap
 (OpenFOAM adds their displacements) and when surface points lie in no box.
 
+Per box there are also limits on how far control points may move: a
+maximum displacement for the whole box, and regions of the lattice (ranges
+of i, j and k) that are either fixed or bounded per axis relative to the
+initial position. A bound of 0 on one side makes it one-sided, e.g. x min 0:
+only in +x. Box limits, paint and regions stack; the strictest wins. Bounds
+act per axis of the box (x, y, z), not along the surface normal.
+
 The boxes are stored in `cases/<case>/boxes.json`; `tools/boxes.py` turns
 them into `constant/dynamicMeshDict` (also done by `./run.sh`). Without
 `boxes.json` they are read from the existing `dynamicMeshDict`. *Download*
@@ -137,7 +144,8 @@ gives the `dynamicMeshDict` for use in another case. Supported so far:
 The shape is parametrised by a volumetric B-spline morphing box, so paint
 cannot act per surface point; it acts per control point:
 
-1. `paint_to_bounds.py` averages the *allowed* paint onto each control point,
+1. `paint_to_bounds.py` (also applying the box limits above) averages the
+   *allowed* paint onto each control point,
    weighted by the control point's basis function at each painted point
    (`w`, 0..1). A control point may move at most `w * maxDisplacement`
    (`system/paintDict`) per direction from its initial position. Nothing
