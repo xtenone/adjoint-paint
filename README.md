@@ -69,6 +69,8 @@ case again and export.
 - `tools/export_surface.py` — exports one patch per optimisation cycle
   (positions, logged objective values, enclosed volume, morphing-box
   parametric coordinates) to JSON
+- `tools/boxes.py`, `tools/foamdict.py` — morphing-box model
+  (`boxes.json` <-> `dynamicMeshDict`) and an OpenFOAM dictionary reader
 - `tools/paint_to_bounds.py` — turns a case's *allowed* paint into
   control-point bounds (`system/paintBounds`), see below
 - `src/paintedConstraint/` — OpenFOAM library with the `painted`
@@ -113,6 +115,22 @@ or as a podman user service that starts at boot:
 Painting: pick *Toegestaan* or *Voorkeur*, then hold the left mouse button
 (or one finger) to spray; rotate with the right button (or two fingers).
 Shift or the *Gum* toggle erases. Paint is saved automatically.
+
+## Morphing boxes
+
+The shape is moved by one or more volumetric B-spline boxes. The viewer's
+*Vervormingsboxen* panel shows them with their control-point lattice (blue:
+may move, orange: some directions confined, grey: fixed; hover for
+(i, j, k)) and edits, per box: corners, number of control points and
+B-spline degree per direction, confined directions, the fixed outer layer
+and the number of fixed slices from each face. It warns when boxes overlap
+(OpenFOAM adds their displacements) and when surface points lie in no box.
+
+The boxes are stored in `cases/<case>/boxes.json`; `tools/boxes.py` turns
+them into `constant/dynamicMeshDict` (also done by `./run.sh`). Without
+`boxes.json` they are read from the existing `dynamicMeshDict`. *Download*
+gives the `dynamicMeshDict` for use in another case. Supported so far:
+`type cartesian` with `controlPointsDefinition axisAligned`.
 
 ## How paint reaches the optimisation
 
