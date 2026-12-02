@@ -12,3 +12,6 @@ cases/*/system/paintBounds
 __pycache__/
 src/*/lnInclude/
 src/*/Make/linux64*/
+cases/*/.paint.json-*
+cases/*/.boxes.json-*
+cases/*/constant/.dynamicMeshDict-*
