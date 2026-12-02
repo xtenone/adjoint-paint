@@ -417,8 +417,9 @@ function buildSupport() {
     const scale = data.unitScale || 1, P = data.cycles[0].positions;
     for (const L of lats) {
       for (let v = 0; v < data.nPoints; v++) {
-        const pt = [P[3 * v] / scale, P[3 * v + 1] / scale, P[3 * v + 2] / scale];
-        if (![0, 1, 2].every((a) => pt[a] >= L.axes[a][0] && pt[a] <= L.axes[a][L.axes[a].length - 1])) continue;
+        const x = [P[3 * v] / scale, P[3 * v + 1] / scale, P[3 * v + 2] / scale];
+        if (!L.inside(x)) continue;
+        const pt = L.toLocal(x);
         const b = [0, 1, 2].map((a) => basisFn(invertAxis(pt[a], L.axes[a], L.degree[a], L.knots[a]), L.n[a], L.degree[a], L.knots[a]));
         supportPush(sup, v, offset, b[0], b[1], b[2], L.n);
       }

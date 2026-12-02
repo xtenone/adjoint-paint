@@ -127,3 +127,4 @@ p.warn:empty, #boxInfo:empty { display: none; }
 #regBounds.off { opacity: 0.35; }
 #boxPanel .boxbar label.name { margin-top: 0; flex: 1; }
 #boxPanel #fpSpans { flex: 0 0 4em; }
+#bTransform.off, #bOrigin.off, #bDefRow.off { display: none; }

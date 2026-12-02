@@ -14,13 +14,80 @@ export function knots(n, p) {
   return [...Array(p + 1).fill(0), ...Array.from({ length: inner }, (_, k) => (k + 1) / (inner + 1)), ...Array(p + 1).fill(1)];
 }
 
+const D2R = Math.PI / 180;
+
+// OpenFOAM's transformBox rotation R = Rz Rx Ry (degrees), rows
+function rotation(deg) {
+  const [cx, cy, cz] = deg.map((a) => Math.cos(a * D2R)), [sx, sy, sz] = deg.map((a) => Math.sin(a * D2R));
+  const mul = (A, B) => A.map((r) => [0, 1, 2].map((j) => r[0] * B[0][j] + r[1] * B[1][j] + r[2] * B[2][j]));
+  return mul(mul([[cz, -sz, 0], [sz, cz, 0], [0, 0, 1]], [[1, 0, 0], [0, cx, -sx], [0, sx, cx]]), [[cy, 0, sy], [0, 1, 0], [-sy, 0, cy]]);
+}
+
+// Lattice of a box, as tools/boxes.py: axes are the control-point
+// coordinates per direction in the box's local frame, where the lattice is
+// axis-aligned (transformBox: before the transform; cylindrical: R, theta
+// in radians, z). toLocal/toGlobal map points between that frame and case
+// coordinates.
 export function lattice(b) {
-  return {
-    name: b.name, n: b.nCPs, degree: b.degree,
-    axes: [0, 1, 2].map((a) => Array.from({ length: b.nCPs[a] },
-      (_, i) => b.lower[a] + (b.upper[a] - b.lower[a]) * i / (b.nCPs[a] - 1))),
+  const cyl = b.type === 'cylindrical';
+  const lo = [...b.lower], hi = [...b.upper];
+  if (cyl) { lo[1] *= D2R; hi[1] *= D2R; }
+  const L = {
+    name: b.name, n: b.nCPs, degree: b.degree, cyl,
+    axes: [0, 1, 2].map((a) => Array.from({ length: b.nCPs[a] }, (_, i) => lo[a] + (hi[a] - lo[a]) * i / (b.nCPs[a] - 1))),
     knots: [0, 1, 2].map((a) => knots(b.nCPs[a], b.degree[a])),
+    toLocal: (x) => [...x], toGlobal: (p) => [...p],
   };
+  if (cyl) {
+    const o = b.origin;
+    L.toLocal = (x) => [Math.hypot(x[0] - o[0], x[1] - o[1]), Math.atan2(x[1] - o[1], x[0] - o[0]), x[2]];
+    L.toGlobal = (p) => [p[0] * Math.cos(p[1]) + o[0], p[0] * Math.sin(p[1]) + o[1], p[2]];
+  } else if (b.definition === 'transformBox') {
+    const R = rotation(b.transform.rotation), t = b.transform.translation, sc = b.transform.scale;
+    L.toLocal = (x) => {
+      const d = [x[0] - t[0], x[1] - t[1], x[2] - t[2]];
+      return [0, 1, 2].map((a) => (R[0][a] * d[0] + R[1][a] * d[1] + R[2][a] * d[2]) / sc[a]);
+    };
+    L.toGlobal = (p) => {
+      const q = [p[0] * sc[0], p[1] * sc[1], p[2] * sc[2]];
+      return [0, 1, 2].map((a) => R[a][0] * q[0] + R[a][1] * q[1] + R[a][2] * q[2] + t[a]);
+    };
+  }
+  L.inside = (x) => {
+    const p = L.toLocal(x);
+    return [0, 1, 2].every((a) => p[a] >= L.axes[a][0] && p[a] <= L.axes[a][L.axes[a].length - 1]);
+  };
+  return L;
+}
+
+// The 12 edges of a box in case coordinates, as polylines (arcs for
+// cylindrical boxes)
+function boxEdges(L) {
+  const ends = L.axes.map((ax) => [ax[0], ax[ax.length - 1]]);
+  const lines = [];
+  for (let a = 0; a < 3; a++) {
+    const [b1, b2] = [0, 1, 2].filter((x) => x !== a);
+    const steps = L.cyl && a === 1 ? 64 : 1;   // theta edges are arcs
+    for (const e1 of ends[b1]) for (const e2 of ends[b2]) {
+      const line = [];
+      for (let s = 0; s <= steps; s++) {
+        const p = [0, 0, 0];
+        p[a] = ends[a][0] + (ends[a][1] - ends[a][0]) * s / steps; p[b1] = e1; p[b2] = e2;
+        line.push(L.toGlobal(p));
+      }
+      lines.push(line);
+    }
+  }
+  return lines;
+}
+
+// Axis-aligned bounding box of a box in case coordinates
+function bounds(b) {
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (const line of boxEdges(lattice(b))) for (const p of line) {
+    for (let a = 0; a < 3; a++) { lo[a] = Math.min(lo[a], p[a]); hi[a] = Math.max(hi[a], p[a]); }
+  }
+  return { lo, hi };
 }
 
 // How OpenFOAM treats a control point: 'fixed', 'partial' (some directions
@@ -115,7 +182,12 @@ export function boxFromPaint(pos, allowed, s, spans, paintMax) {
   return box;
 }
 
-const overlaps = (a, b) => [0, 1, 2].every((x) => a.lower[x] < b.upper[x] && b.lower[x] < a.upper[x]);
+// approximate (bounding boxes) for rotated and cylindrical boxes
+function overlaps(a, b) {
+  const A = bounds(a), B = bounds(b);
+  return [0, 1, 2].every((x) => A.lo[x] < B.hi[x] && B.lo[x] < A.hi[x]);
+}
+
 
 export function createBoxEditor(ctx) {
   const { $, scene, nl } = ctx;
@@ -133,6 +205,11 @@ export function createBoxEditor(ctx) {
   const unit = () => ctx.getData().unit;
 
   function state(msg) { $('boxState').textContent = msg; }
+  const isCyl = (b) => b.type === 'cylindrical';
+  // display <-> case units for lower/upper per direction (cylindrical theta: degrees)
+  const fwd = (b, a, v) => (isCyl(b) && a === 1 ? v : v * scale());
+  const back = (b, a, v) => (isCyl(b) && a === 1 ? v : v / scale());
+  const dirNames = (b) => (isCyl(b) ? ['R', 'θ', 'z'] : ['x', 'y', 'z']);
 
   // ------------------------------------------------------------ 3D
   function rebuild3D() {
@@ -141,23 +218,22 @@ export function createBoxEditor(ctx) {
     if (!model) return;
     const s = scale();
     model.boxes.forEach((b, bi) => {
-      const lo = new THREE.Vector3(...b.lower).multiplyScalar(s);
-      const hi = new THREE.Vector3(...b.upper).multiplyScalar(s);
-      const geo = new THREE.BoxGeometry(hi.x - lo.x, hi.y - lo.y, hi.z - lo.z);
-      const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geo), new THREE.LineBasicMaterial({
-        color: bi === sel ? 0xf0efec : 0x898781, transparent: true, opacity: bi === sel ? 0.9 : 0.5,
-      }));
-      edges.position.copy(lo).add(hi).multiplyScalar(0.5);
-      group.add(edges);
-      if (!$('showLattice').checked) return;
       const L = lattice(b);
+      const seg = [];
+      for (const line of boxEdges(L)) for (let q = 0; q + 1 < line.length; q++) seg.push(...line[q], ...line[q + 1]);
+      const eg = new THREE.BufferGeometry();
+      eg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(seg.map((x) => x * s)), 3));
+      group.add(new THREE.LineSegments(eg, new THREE.LineBasicMaterial({
+        color: bi === sel ? 0xf0efec : 0x898781, transparent: true, opacity: bi === sel ? 0.9 : 0.5,
+      })));
+      if (!$('showLattice').checked) return;
       const [nu, nv, nw] = b.nCPs;
       const pos = new Float32Array(nu * nv * nw * 3), col = new Float32Array(nu * nv * nw * 3);
       const ijk = [];
       const { lo: blo, hi: bhi } = designBounds(b, null, 0);
       let c = 0;
       for (let k = 0; k < nw; k++) for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) {
-        pos.set([L.axes[0][i] * s, L.axes[1][j] * s, L.axes[2][k] * s], 3 * c);
+        pos.set(L.toGlobal([L.axes[0][i], L.axes[1][j], L.axes[2][k]]).map((x) => x * s), 3 * c);
         const ax = [0, 1, 2].map((a) => [blo[3 * c + a], bhi[3 * c + a]]);
         const nFixed = ax.filter(([l, h]) => l === 0 && h === 0).length;
         // orange: some direction fixed, or limited on one side only
@@ -193,10 +269,31 @@ export function createBoxEditor(ctx) {
     const s = scale();
     $('bName').value = b.name;
     for (const u of document.querySelectorAll('#boxForm .unit')) u.textContent = `(${unit()})`;
+    const cyl = isCyl(b), tb = b.definition === 'transformBox';
+    $('bType').value = b.type;
+    $('bDef').value = b.definition;
+    $('bDefRow').classList.toggle('off', cyl);
+    $('bTransform').classList.toggle('off', !tb);
+    $('bOrigin').classList.toggle('off', !cyl);
+    const heads = cyl ? ['R · u', 'θ (°) · v', 'z · w'] : tb ? ['u', 'v', 'w'] : ['x · u', 'y · v', 'z · w'];
+    for (const el of document.querySelectorAll('#boxForm [data-h]')) el.textContent = heads[+el.dataset.h];
+    for (const el of document.querySelectorAll('#regBounds [data-g]')) el.textContent = cyl && el.dataset.g === '1' ? 'θ (boog)' : dirNames(b)[+el.dataset.g];
+    $('bFrameNote').textContent = cyl
+      ? 'Verplaatsingen in R, θ, z: R-min 0 = alleen van de as af, naar buiten. θ-grenzen als booglengte. De naad ligt bij θ = ±180° (−x-kant van de as).'
+      : tb ? 'Onder/Boven: hoeken vóór de transformatie (eerst schalen, dan draaien om x, y, z, dan verschuiven). Richting vast, grenzen en gebieden werken in globale x, y, z.' : '';
     for (const el of document.querySelectorAll('#boxForm [data-f]')) {
       const v = b[el.dataset.f][+el.dataset.a];
       if (el.type === 'checkbox') el.checked = v;
-      else el.value = ['lower', 'upper'].includes(el.dataset.f) ? +(v * s).toPrecision(6) : v;
+      else el.value = ['lower', 'upper'].includes(el.dataset.f) ? +fwd(b, +el.dataset.a, v).toPrecision(6) : v;
+      el.disabled = !editable;
+    }
+    for (const el of document.querySelectorAll('#boxForm [data-t]')) {
+      const v = tb ? b.transform[el.dataset.t][+el.dataset.a] : 0;
+      el.value = el.dataset.t === 'translation' ? +(v * s).toPrecision(6) : +v.toPrecision(6);
+      el.disabled = !editable;
+    }
+    for (const el of document.querySelectorAll('#boxForm [data-o]')) {
+      el.value = cyl ? +(b.origin[+el.dataset.o] * s).toPrecision(6) : 0;
       el.disabled = !editable;
     }
     for (const el of document.querySelectorAll('#boxForm [data-s]')) {
@@ -208,7 +305,7 @@ export function createBoxEditor(ctx) {
     $('bMaxDisp').value = b.maxDisplacement == null ? '' : +(b.maxDisplacement * s).toPrecision(6);
     $('bMaxDisp').disabled = !editable;
     fillRegion();
-    for (const id of ['bName', 'bBoundary', 'boxAdd', 'boxFromPaint', 'fpSpans', 'fpReplace', 'boxDel', 'boxSave', 'boxGen', 'boxDl']) $(id).disabled = !editable;
+    for (const id of ['bName', 'bType', 'bDef', 'bBoundary', 'boxAdd', 'boxFromPaint', 'fpSpans', 'fpReplace', 'boxDel', 'boxSave', 'boxGen', 'boxDl']) $(id).disabled = !editable;
     $('boxDel').disabled = !editable || model.boxes.length < 2;
     info();
   }
@@ -251,7 +348,7 @@ export function createBoxEditor(ctx) {
       if (st === 'fixed') fixed++; else free++;
     }
     const s = scale();
-    const sp = [0, 1, 2].map((a) => nl((b.upper[a] - b.lower[a]) / (b.nCPs[a] - 1) * s, 3));
+    const sp = [0, 1, 2].map((a) => nl(fwd(b, a, (b.upper[a] - b.lower[a]) / (b.nCPs[a] - 1)), 3) + (isCyl(b) && a === 1 ? '°' : ''));
     const { inside, outside } = surfaceCoverage();
     $('boxInfo').textContent = `${nu}×${nv}×${nw} = ${nu * nv * nw} controlepunten, ${free} beweegbaar (blauw/oranje), `
       + `${fixed} vast (grijs). Afstand ${sp.join(' · ')} ${unit()}. Oppervlakpunten in deze box: ${inside[sel]}.`;
@@ -268,13 +365,13 @@ export function createBoxEditor(ctx) {
   function surfaceCoverage() {
     const d = ctx.getData(), s = scale();
     const p = d.cycles[0].positions;
+    const lats = model.boxes.map(lattice);
     const inside = model.boxes.map(() => 0);
     let outside = 0;
     for (let v = 0; v < d.nPoints; v++) {
       let any = false;
-      model.boxes.forEach((b, bi) => {
-        if ([0, 1, 2].every((a) => p[3 * v + a] / s >= b.lower[a] && p[3 * v + a] / s <= b.upper[a])) { inside[bi]++; any = true; }
-      });
+      const x = [p[3 * v] / s, p[3 * v + 1] / s, p[3 * v + 2] / s];
+      lats.forEach((L, bi) => { if (L.inside(x)) { inside[bi]++; any = true; } });
       if (!any) outside++;
     }
     return { inside, outside };
@@ -295,9 +392,10 @@ export function createBoxEditor(ctx) {
     const v = Number(el.value);
     if (!Number.isFinite(v) || el.value === '') return false;
     if (f === 'lower' || f === 'upper') {
-      const x = v / scale();
+      const x = back(b, a, v);
       const other = f === 'lower' ? b.upper[a] : b.lower[a];
       if (f === 'lower' ? x >= other : x <= other) return false;   // keep lower < upper
+      if (isCyl(b) && ((a === 0 && x < 0) || (a === 1 && Math.abs(x) > 180))) return false;
       b[f][a] = x;
     } else if (f === 'nCPs') {
       if (!Number.isInteger(v) || v < 2 || v > 60 || b.degree[a] > v - 1) return false;
@@ -324,6 +422,52 @@ export function createBoxEditor(ctx) {
       } else fillForm();
     });
   }
+  for (const el of document.querySelectorAll('#boxForm [data-t]')) {
+    el.addEventListener('change', () => {
+      const b = model.boxes[sel], key = el.dataset.t, v = Number(el.value);
+      if (el.value !== '' && Number.isFinite(v) && (key !== 'scale' || v > 0)) {
+        b.transform[key][+el.dataset.a] = key === 'translation' ? v / scale() : v;
+        changed();
+      }
+      fillForm();
+    });
+  }
+  for (const el of document.querySelectorAll('#boxForm [data-o]')) {
+    el.addEventListener('change', () => {
+      const v = Number(el.value);
+      if (el.value !== '' && Number.isFinite(v)) { model.boxes[sel].origin[+el.dataset.o] = v / scale(); changed(); }
+      fillForm();
+    });
+  }
+  // Switching type or definition keeps the box around the same region
+  const r6 = (x) => +x.toPrecision(6);
+  $('bType').addEventListener('change', (e) => {
+    const b = model.boxes[sel], { lo, hi } = bounds(b);
+    if (e.target.value === 'cylindrical') {
+      const o = [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, 0];
+      Object.assign(b, { type: 'cylindrical', definition: 'axisAligned', origin: o.map(r6),
+        lower: [0, -180, r6(lo[2])], upper: [r6(Math.hypot(hi[0] - o[0], hi[1] - o[1])), 180, r6(hi[2])] });
+      delete b.transform;
+    } else {
+      Object.assign(b, { type: 'cartesian', definition: 'axisAligned', lower: lo.map(r6), upper: hi.map(r6) });
+      delete b.origin;
+    }
+    changed();
+    fillForm();
+  });
+  $('bDef').addEventListener('change', (e) => {
+    const b = model.boxes[sel];
+    if (e.target.value === 'transformBox') {
+      b.transform = { translation: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] };
+    } else {
+      const { lo, hi } = bounds(b);
+      Object.assign(b, { lower: lo.map(r6), upper: hi.map(r6) });
+      delete b.transform;
+    }
+    b.definition = e.target.value;
+    changed();
+    fillForm();
+  });
   $('bBoundary').addEventListener('change', (e) => { model.boxes[sel].confineBoundaryControlPoints = e.target.checked; changed(); });
   $('bMaxDisp').addEventListener('change', (e) => {
     const v = e.target.value === '' ? null : Number(e.target.value) / scale();
@@ -468,7 +612,7 @@ export function createBoxEditor(ctx) {
     if (st === 'fixed') return `${box.name} (i ${i}, j ${j}, k ${k}): vast`;
     const s = scale(), f = (x) => (x > 0 ? '+' : x < 0 ? '−' : '') + nl(Math.abs(x) * s, 2);
     const txt = ax.map(([l, h], a) => {
-      const c = 'xyz'[a];
+      const c = dirNames(box)[a];
       if (l === 0 && h === 0) return `${c} vast`;
       if (!Number.isFinite(l) && !Number.isFinite(h)) return `${c} vrij`;
       return `${c} ${Number.isFinite(l) ? f(l) : '−∞'} … ${Number.isFinite(h) ? f(h) : '+∞'}`;

@@ -64,8 +64,22 @@
       <label class="check"><input id="showLattice" type="checkbox" checked> Rooster tonen</label>
       <div id="boxForm">
         <label class="name">Naam <input id="bName" maxlength="64" spellcheck="false"></label>
+        <label class="name">Soort
+          <select id="bType"><option value="cartesian">Cartesisch</option><option value="cylindrical">Cilindrisch (om z-as)</option></select></label>
+        <label class="name" id="bDefRow">Ligging
+          <select id="bDef"><option value="axisAligned">Langs de assen</option><option value="transformBox">Gedraaid, verschoven, geschaald</option></select></label>
+        <table class="boxgrid" id="bTransform">
+          <tr><th>transformBox</th><th>x</th><th>y</th><th>z</th></tr>
+          <tr><th>Verschuiving <span class="unit"></span></th><td><input data-t="translation" data-a="0" type="number" step="any"></td><td><input data-t="translation" data-a="1" type="number" step="any"></td><td><input data-t="translation" data-a="2" type="number" step="any"></td></tr>
+          <tr><th>Rotatie (°)</th><td><input data-t="rotation" data-a="0" type="number" step="any"></td><td><input data-t="rotation" data-a="1" type="number" step="any"></td><td><input data-t="rotation" data-a="2" type="number" step="any"></td></tr>
+          <tr><th>Schaal</th><td><input data-t="scale" data-a="0" type="number" step="any" min="0"></td><td><input data-t="scale" data-a="1" type="number" step="any" min="0"></td><td><input data-t="scale" data-a="2" type="number" step="any" min="0"></td></tr>
+        </table>
+        <table class="boxgrid" id="bOrigin">
+          <tr><th>As door <span class="unit"></span></th><td><input data-o="0" type="number" step="any"></td><td><input data-o="1" type="number" step="any"></td><td><input type="number" value="0" disabled title="OpenFOAM v2512: z van de oorsprong moet 0 zijn"></td></tr>
+        </table>
+        <p id="bFrameNote" class="muted"></p>
         <table class="boxgrid">
-          <tr><th></th><th>x · u</th><th>y · v</th><th>z · w</th></tr>
+          <tr><th></th><th data-h="0">x · u</th><th data-h="1">y · v</th><th data-h="2">z · w</th></tr>
           <tr><th>Onder <span class="unit"></span></th><td><input data-f="lower" data-a="0" type="number" step="any"></td><td><input data-f="lower" data-a="1" type="number" step="any"></td><td><input data-f="lower" data-a="2" type="number" step="any"></td></tr>
           <tr><th>Boven <span class="unit"></span></th><td><input data-f="upper" data-a="0" type="number" step="any"></td><td><input data-f="upper" data-a="1" type="number" step="any"></td><td><input data-f="upper" data-a="2" type="number" step="any"></td></tr>
           <tr><th>Punten</th><td><input data-f="nCPs" data-a="0" type="number" min="2" max="60"></td><td><input data-f="nCPs" data-a="1" type="number" min="2" max="60"></td><td><input data-f="nCPs" data-a="2" type="number" min="2" max="60"></td></tr>
@@ -93,7 +107,7 @@
           <label class="name">Soort
             <select id="regMode"><option value="fixed">Vast</option><option value="bounded">Begrensd</option></select></label>
           <table class="boxgrid" id="regBounds">
-            <tr><th>Verplaatsing <span class="unit"></span></th><th>x</th><th>y</th><th>z</th></tr>
+            <tr><th>Verplaatsing <span class="unit"></span></th><th data-g="0">x</th><th data-g="1">y</th><th data-g="2">z</th></tr>
             <tr><th>min (≤ 0)</th><td><input data-b="lower" data-a="0" type="number" step="any" max="0" placeholder="vrij"></td><td><input data-b="lower" data-a="1" type="number" step="any" max="0" placeholder="vrij"></td><td><input data-b="lower" data-a="2" type="number" step="any" max="0" placeholder="vrij"></td></tr>
             <tr><th>max (≥ 0)</th><td><input data-b="upper" data-a="0" type="number" step="any" min="0" placeholder="vrij"></td><td><input data-b="upper" data-a="1" type="number" step="any" min="0" placeholder="vrij"></td><td><input data-b="upper" data-a="2" type="number" step="any" min="0" placeholder="vrij"></td></tr>
           </table>
