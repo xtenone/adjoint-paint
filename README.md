@@ -131,7 +131,8 @@ maximum displacement for the whole box, and regions of the lattice (ranges
 of i, j and k) that are either fixed or bounded per axis relative to the
 initial position. A bound of 0 on one side makes it one-sided, e.g. x min 0:
 only in +x. Box limits, paint and regions stack; the strictest wins. Bounds
-act per axis of the box (x, y, z), not along the surface normal.
+act per direction of the design variables (x, y, z; R, θ, z for a
+cylindrical box, see below), not along the surface normal.
 
 *Box uit verf* makes a box from the *allowed* paint: the bounding box of
 the painted points (≥ 5 %), widened on each side by the paint's
@@ -145,8 +146,20 @@ through the paint, as before.
 The boxes are stored in `cases/<case>/boxes.json`; `tools/boxes.py` turns
 them into `constant/dynamicMeshDict` (also done by `./run.sh`). Without
 `boxes.json` they are read from the existing `dynamicMeshDict`. *Download*
-gives the `dynamicMeshDict` for use in another case. Supported so far:
-`type cartesian` with `controlPointsDefinition axisAligned`.
+gives the `dynamicMeshDict` for use in another case.
+
+Box types (*Soort*, *Ligging*):
+
+- `cartesian` + `axisAligned` — corners given directly.
+- `cartesian` + `transformBox` — the lattice from the corners is scaled,
+  rotated (R = Rz·Rx·Ry, degrees) and translated, as OpenFOAM does.
+  Displacements, bounds and *Richting vast* stay in global x, y, z.
+- `cylindrical` — R, θ, z around the z axis through *As door* (θ in degrees
+  in the viewer, radians in `dynamicMeshDict`). Displacements are in R, θ,
+  z, so *R min 0* means: only away from the axis. θ bounds are arc lengths
+  at the control point's radius. OpenFOAM keeps z absolute in the box but
+  adds the origin's z when mapping back, so the origin's z must be 0, and θ
+  runs from −180° to 180°, which puts the seam on the −x side of the axis.
 
 ## How paint reaches the optimisation
 
