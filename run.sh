@@ -48,6 +48,11 @@ foam() {
             bash -lc "cd /cases/$NAME && $1"
     fi
 }
+# Boxes edited in the viewer (boxes.json) are the source of the morphing boxes
+if [ -f "cases/$NAME/boxes.json" ]; then
+    python3 tools/boxes.py "cases/$NAME" --write
+fi
+
 if [ -x "cases/$NAME/Allrun.pre" ]; then
     foam "./Allclean && ./Allrun.pre"
     python3 tools/paint_to_bounds.py "cases/$NAME"

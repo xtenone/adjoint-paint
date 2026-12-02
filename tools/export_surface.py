@@ -141,19 +141,21 @@ def main():
     if not cycles:
         sys.exit("%s: no time directories (run reconstructPar first)" % case)
 
-    # Morphing box + parametric coordinates of the patch points, so the
+    # Morphing boxes + parametric coordinates of the patch points, so the
     # viewer can show how paint maps onto the control points
-    box = None
+    boxes = []
     try:
         import paint_to_bounds as ptb
-        b = ptb.read_box(case)
-        params = []
-        for p in order:
-            pt = base[p]
-            params += [round(u, 8) for u in ptb.parametric(b, pt)] if ptb.inside(b, pt) else [-1, -1, -1]
-        box = {"n": b["n"], "degree": b["degree"], "knots": b["knots"], "param": params}
+        max_disp = None
         if os.path.exists(os.path.join(case, "system/paintDict")):
-            box["maxDisplacement"] = ptb.read_max_displacement(case) * args.unit_scale
+            max_disp = ptb.read_max_displacement(case) * args.unit_scale
+        for b in ptb.read_boxes(case):
+            params = []
+            for p in order:
+                pt = base[p]
+                params += [round(u, 8) for u in ptb.parametric(b, pt)] if ptb.inside(b, pt) else [-1, -1, -1]
+            boxes.append({"name": b["name"], "n": b["n"], "degree": b["degree"], "knots": b["knots"],
+                          "param": params, "maxDisplacement": max_disp})
     except (SystemExit, OSError, AttributeError, ValueError) as e:
         print("%s: no morphing-box data (%s)" % (case, e))
 
@@ -161,6 +163,7 @@ def main():
         "title": args.title or os.path.basename(os.path.normpath(case)),
         "patch": patch,
         "unit": args.unit_label,
+        "unitScale": args.unit_scale,   # display units per case length unit
         # OpenFOAM boundary faces point out of the fluid: into a body, away
         # from the fluid for a duct wall. "outwardSign" turns that into
         # "outward" as a viewer would say it.
@@ -168,7 +171,7 @@ def main():
         "body": args.body,
         "flow": args.flow,
         "nPoints": len(order),
-        "box": box,
+        "boxes": boxes,
         "triangles": triangles,
         "cycles": cycles,
     }
