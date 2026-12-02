@@ -18,6 +18,19 @@ Box model (one entry of "boxes"):
     confineSlices          {"uMin": n, "uMax": n, "vMin": ..., "wMax": n}:
                            n control-point slices from that face fixed in
                            all directions
+    maxDisplacement        null, or how far (case length units) any control
+                           point of the box may move per direction
+    regions                list of {"i": [a, b], "j": [a, b], "k": [a, b],
+                           "mode": "fixed" | "bounded",
+                           "lower": [dx, dy, dz], "upper": [dx, dy, dz]}:
+                           control points with a <= index <= b; "bounded"
+                           limits the displacement from the initial position
+                           per direction (lower <= 0 <= upper, null = no
+                           limit), so lower 0 means: only in + direction
+
+The OpenFOAM settings above (confine*) make control points inactive; box
+maxDisplacement, paint and regions become bounds (tools/paint_to_bounds.py),
+where the strictest limit wins.
 
 Design variables (and so bounds) are ordered box by box, in this order,
 x y z per control point, control points i fastest, then j, then k.
@@ -46,7 +59,33 @@ def default_box(name, lower, upper, n=(8, 8, 8)):
         "confineMovement": [False, False, False],
         "confineBoundaryControlPoints": True,
         "confineSlices": {f: 0 for f in FACES},
+        "maxDisplacement": None, "regions": [],
     }
+
+
+def _validate_region(name, r, n):
+    if not isinstance(r, dict):
+        raise ValueError("%s: a region must be an object" % name)
+    out = {}
+    for a, key in enumerate("ijk"):
+        rng = r.get(key)
+        if not (isinstance(rng, list) and len(rng) == 2 and all(isinstance(x, int) for x in rng)
+                and 0 <= rng[0] <= rng[1] <= n[a] - 1):
+            raise ValueError("%s: region %s range must be [first, last] within 0..%d" % (name, key, n[a] - 1))
+        out[key] = list(rng)
+    mode = r.get("mode")
+    if mode not in ("fixed", "bounded"):
+        raise ValueError("%s: region mode must be fixed or bounded" % name)
+    out["mode"] = mode
+    for key, sign in (("lower", -1), ("upper", 1)):
+        v = r.get(key, [None] * 3) if mode == "bounded" else [None] * 3
+        if not (isinstance(v, list) and len(v) == 3):
+            raise ValueError("%s: region %s must have three entries" % (name, key))
+        for x in v:
+            if x is not None and not (_num(x) and sign * x >= 0):
+                raise ValueError("%s: region %s must be %s 0 or empty" % (name, key, "<=" if sign < 0 else ">="))
+        out[key] = [None if x is None else float(x) for x in v]
+    return out
 
 
 def validate(model):
@@ -90,12 +129,20 @@ def validate(model):
             dirn = "uvw".index(f[0])
             if not (isinstance(sl[f], int) and 0 <= sl[f] <= n[dirn] // 2):
                 raise ValueError("%s: confineSlices %s must be 0 to half of nCPs" % (name, f))
+        md = b.get("maxDisplacement")
+        if md is not None and not (_num(md) and md > 0):
+            raise ValueError("%s: maxDisplacement must be empty or above 0" % name)
+        regions = b.get("regions") or []
+        if not (isinstance(regions, list) and len(regions) <= 50):
+            raise ValueError("%s: at most 50 regions" % name)
         boxes.append({
             "name": name, "type": "cartesian", "definition": "axisAligned",
             "lower": [float(x) for x in lo], "upper": [float(x) for x in hi],
             "nCPs": n, "degree": deg, "confineMovement": cm,
             "confineBoundaryControlPoints": cbc,
             "confineSlices": {f: sl[f] for f in FACES},
+            "maxDisplacement": None if md is None else float(md),
+            "regions": [_validate_region(name, r, n) for r in regions],
         })
     return {"boxes": boxes}
 
@@ -202,7 +249,7 @@ def lattice(b):
     """Box as used by the mapping code: axes (CP coordinates per direction) and knots."""
     n, lo, hi = b["nCPs"], b["lower"], b["upper"]
     return {
-        "name": b["name"], "n": n, "degree": b["degree"],
+        "name": b["name"], "n": n, "degree": b["degree"], "model": b,
         "axes": [[lo[a] + (hi[a] - lo[a]) * i / (n[a] - 1) for i in range(n[a])] for a in range(3)],
         "knots": [knots(n[a], b["degree"][a]) for a in range(3)],
     }
