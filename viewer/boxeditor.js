@@ -307,6 +307,7 @@ export function createBoxEditor(ctx) {
     fillRegion();
     for (const id of ['bName', 'bType', 'bDef', 'bBoundary', 'boxAdd', 'boxFromPaint', 'fpSpans', 'fpReplace', 'boxDel', 'boxSave', 'boxGen', 'boxDl']) $(id).disabled = !editable;
     $('boxDel').disabled = !editable || model.boxes.length < 2;
+    $('boxGen').hidden = caseId.startsWith('stl.');   // STL projects: export in the STL panel
     info();
   }
 
@@ -652,6 +653,7 @@ export function createBoxEditor(ctx) {
     hover,
     lattices: () => (model ? model.boxes.map(lattice) : null),
     boxes: () => (model ? model.boxes : null),
+    dirty: () => dirty,
     clear: () => { model = null; group.clear(); pickables = []; },
   };
 }

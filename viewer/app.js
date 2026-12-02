@@ -448,6 +448,7 @@ function boxesChanged() {
 
 // maxDisplacement of system/paintDict (case units), null without one
 function paintMax() {
+  if (data && data.paintMax) return data.paintMax / (data.unitScale || 1);   // STL project
   const B = data && data.boxes && data.boxes[0];
   return B && B.maxDisplacement ? B.maxDisplacement / (data.unitScale || 1) : null;
 }
@@ -767,13 +768,18 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 
+const isProject = (id) => id.startsWith('stl.');
+
 async function loadCase(id) {
-  data = await (await fetch(`data/${id}.json`, { cache: 'no-cache' })).json();
+  const url = isProject(id) ? `api/projects/${id.slice(4)}/data` : `data/${id}.json`;
+  data = await (await fetch(url, { cache: 'no-cache' })).json();
   $('title').textContent = data.title;
   $('slider').max = data.cycles.length;
   buildScene();
   await loadPaint(id);
   await boxEditor.load(id, api);
+  showProject(id);
+  $('expState').textContent = '';
   buildSupport();
   buildCharts();
   buildTable();
@@ -782,23 +788,126 @@ async function loadCase(id) {
   setCycle(1);
 }
 
+// ---------------------------------------------------------------- STL projects
+// (tools/project.py): an STL to paint and put boxes around, exported as the
+// files for someone's own OpenFOAM case
+let projects = { projects: [], exportRoot: false };
+
+async function fetchProjects() {
+  try {
+    const res = await fetch('api/projects', { cache: 'no-cache' });
+    if (res.ok && (res.headers.get('content-type') || '').includes('json')) {
+      projects = await res.json();
+      $('stlPanel').hidden = false;
+    }
+  } catch { /* static hosting: no projects */ }
+}
+
+function fillCaseList(cases, id) {
+  const sel = $('case');
+  sel.innerHTML = '';
+  for (const c of cases) sel.add(new Option(c.title, c.id));
+  if (projects.projects.length) {
+    const g = document.createElement('optgroup');
+    g.label = 'STL-projecten';
+    for (const p of projects.projects) g.append(new Option(p.title, p.id));
+    sel.add(g);
+  }
+  sel.value = id;
+}
+
+function showProject(id) {
+  const on = isProject(id);
+  $('stlProject').hidden = !on;
+  if (!on) return;
+  $('stlPanel').open = true;
+  $('pTitle').value = data.title;
+  $('pUnit').value = data.unit;
+  $('pMaxDisp').value = data.paintMax;
+  for (const u of document.querySelectorAll('#stlPanel .unit')) u.textContent = `(${data.unit})`;
+  $('expDestRow').hidden = !projects.exportRoot;
+}
+
+async function saveSettings() {
+  const id = $('case').value;
+  const body = { title: $('pTitle').value, unit: $('pUnit').value, maxDisplacement: Number($('pMaxDisp').value) };
+  const res = await fetch(`api/projects/${id.slice(4)}/settings`, { method: 'PUT', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } });
+  const msg = await res.json();
+  if (!res.ok) { $('expState').textContent = `Instellingen niet opgeslagen: ${msg.error}`; showProject(id); return; }
+  Object.assign(data, { title: body.title.trim(), unit: body.unit, paintMax: body.maxDisplacement });
+  $('title').textContent = data.title;
+  $('case').selectedOptions[0].textContent = data.title;
+  $('expState').textContent = 'Instellingen opgeslagen.';
+  showProject(id);
+  boxesChanged();
+}
+for (const id of ['pTitle', 'pUnit', 'pMaxDisp']) $(id).addEventListener('change', saveSettings);
+
+$('stlFile').addEventListener('change', (e) => {
+  const f = e.target.files[0];
+  if (f && !$('stlName').value) {
+    $('stlName').value = f.name.replace(/\.stl$/i, '').toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 64);
+  }
+});
+$('stlUpload').addEventListener('click', async () => {
+  const f = $('stlFile').files[0], name = $('stlName').value.trim();
+  if (!f) { $('stlState').textContent = 'Kies eerst een STL-bestand.'; return; }
+  if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(name)) { $('stlState').textContent = 'Naam: kleine letters, cijfers en -, beginnend met een letter of cijfer.'; return; }
+  $('stlState').textContent = 'Uploaden…';
+  const res = await fetch(`api/projects/${name}?title=${encodeURIComponent(f.name)}`, { method: 'POST', body: f, headers: { 'Content-Type': 'application/octet-stream' } });
+  const msg = await res.json();
+  if (!res.ok) { $('stlState').textContent = `Mislukt: ${msg.error}`; return; }
+  $('stlState').textContent = `${f.name} geladen als project ${name}, met één box eromheen.`;
+  await fetchProjects();
+  fillCaseList(cases, msg.id);
+  $('case').dispatchEvent(new Event('change'));
+});
+
+async function exportProject(toServer) {
+  const id = $('case').value, name = id.slice(4);
+  if (boxEditor.dirty()) { $('expState').textContent = 'Sla eerst de boxen op.'; return; }
+  if (!toServer) {
+    $('expState').textContent = 'Bezig: grenzen per controlepunt berekenen…';
+    const res = await fetch(`api/projects/${name}/export.zip`);
+    if (!res.ok) { $('expState').textContent = `Export mislukt: ${(await res.json()).error}`; return; }
+    const url = URL.createObjectURL(await res.blob());
+    Object.assign(document.createElement('a'), { href: url, download: `${name}-openfoam.zip` }).click();
+    URL.revokeObjectURL(url);
+    $('expState').textContent = 'Zip gedownload.';
+    return;
+  }
+  const dest = projects.exportRoot ? $('expDest').value.trim() : '';
+  $('expState').textContent = 'Bezig: grenzen per controlepunt berekenen…';
+  const res = await fetch(`api/projects/${name}/export`, { method: 'POST', body: JSON.stringify(dest ? { destination: dest } : {}), headers: { 'Content-Type': 'application/json' } });
+  const msg = await res.json();
+  if (!res.ok) { $('expState').textContent = `Export mislukt: ${msg.error}`; return; }
+  const lines = [msg.summary, `Server: ${msg.server}/ (${msg.files.length ? msg.files.length + ' bestanden bijgewerkt' : 'ongewijzigd'})`];
+  if (msg.destination) lines.push(`Case ${msg.destination}:`, ...(msg.destinationFiles.length ? msg.destinationFiles.map((f) => '  ' + f) : ['  ongewijzigd']));
+  $('expState').textContent = lines.join('\n');
+}
+$('expServer').addEventListener('click', () => exportProject(true));
+$('expZip').addEventListener('click', () => exportProject(false));
+
+let cases = [];
 async function init() {
   resize();
   const res = await fetch('data/index.json', { cache: 'no-cache' });
-  const cases = res.ok ? await res.json() : [];
-  if (!cases.length) {
+  cases = res.ok ? await res.json() : [];
+  await fetchProjects();
+  const all = [...cases.map((c) => c.id), ...projects.projects.map((p) => p.id)];
+  requestAnimationFrame(frame);
+  if (!all.length) {
     $('title').textContent = 'Nog geen resultaten';
     $('stats').innerHTML = 'Draai eerst een case en exporteer de resultaten:<br>'
-      + '<code>./run.sh cases/sphere-drag</code><br><code>tools/export_all.sh</code>';
+      + '<code>./run.sh cases/sphere-drag</code><br><code>tools/export_all.sh</code>'
+      + ($('stlPanel').hidden ? '' : '<br>of laad een STL (STL-project).');
+    if (!$('stlPanel').hidden) { $('stlPanel').open = true; $('stlProject').hidden = true; }
     return;
   }
-  const sel = $('case');
-  for (const c of cases) sel.add(new Option(c.title, c.id));
   const wanted = new URL(location.href).searchParams.get('case');
-  const id = cases.some((c) => c.id === wanted) ? wanted : cases[0].id;
-  sel.value = id;
+  const id = all.includes(wanted) ? wanted : all[0];
+  fillCaseList(cases, id);
   await loadCase(id);
-  requestAnimationFrame(frame);
 }
 
 // for checks from the browser console / tests

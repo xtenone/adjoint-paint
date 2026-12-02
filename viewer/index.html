@@ -49,6 +49,29 @@
       <p id="saveState" class="muted"></p>
     </section>
 
+    <details id="stlPanel" hidden>
+      <summary>STL-project</summary>
+      <div id="stlProject">
+        <label class="name">Titel <input id="pTitle" maxlength="120"></label>
+        <label class="name">Eenheid <input id="pUnit" maxlength="8" spellcheck="false"></label>
+        <label class="name">Max. verplaatsing bij 100 % verf <span class="unit"></span>
+          <input id="pMaxDisp" type="number" step="any" min="0"></label>
+        <h3>Export voor de OpenFOAM-case</h3>
+        <p class="muted">dynamicMeshDict, paintBounds (als er verf of grenzen zijn), de optimisationDict-regels en de bibliotheek, met uitleg. De STL moet in de coördinaten en eenheid van de case liggen.</p>
+        <label class="name" id="expDestRow">Naar case <input id="expDest" spellcheck="false" placeholder="map onder de export-root"></label>
+        <div class="row buttons">
+          <button id="expServer" type="button" title="Schrijft naar projects/&lt;naam&gt;/export en, als ingevuld, naar de case">Exporteer</button>
+          <button id="expZip" type="button">Download zip</button>
+        </div>
+        <pre id="expState" class="muted"></pre>
+      </div>
+      <h3>Nieuw uit STL</h3>
+      <input id="stlFile" type="file" accept=".stl,model/stl,application/sla">
+      <label class="name">Naam <input id="stlName" maxlength="64" spellcheck="false" placeholder="kleine letters, cijfers, -"></label>
+      <div class="row buttons"><button id="stlUpload" type="button">Uploaden</button></div>
+      <p id="stlState" class="muted"></p>
+    </details>
+
     <details id="boxPanel">
       <summary>Vervormingsboxen</summary>
       <div class="row boxbar">
