@@ -102,11 +102,11 @@ def patch_points(case, patch):
 
 
 def parametric(box, point):
-    return [invert(point[a], box["axes"][a], box["degree"][a], box["knots"][a]) for a in range(3)]
+    p = boxmodel.to_local(box, point)
+    return [invert(p[a], box["axes"][a], box["degree"][a], box["knots"][a]) for a in range(3)]
 
 
-def inside(box, point):
-    return all(box["axes"][a][0] <= point[a] <= box["axes"][a][-1] for a in range(3))
+inside = boxmodel.inside
 
 
 # ---------------------------------------------------------------- main
@@ -157,14 +157,16 @@ def design_bounds(box, weights, paint_max_disp):
 
     Starts unbounded, then narrows with the box's maxDisplacement, the paint
     (weight * paint_max_disp, when weights is not None) and the regions; the
-    strictest limit wins. Returns (lower, upper, counts) as absolute
-    coordinates, x y z per control point.
+    strictest limit wins. All of these are lengths; for a cylindrical box's
+    theta they are arc lengths at the control point's radius. Returns
+    (lower, upper, counts) as absolute design-variable values: x y z per
+    control point (cylindrical: R theta z).
     """
     b = box["model"]
     nu, nv, nw = box["n"]
-    span = [box["axes"][a][-1] - box["axes"][a][0] for a in range(3)]
-    unbounded = 1e3 * max(span)
-    eps = [ONE_SIDED_MARGIN * span[a] / (box["n"][a] - 1) for a in range(3)]
+    spacing = boxmodel.design_spacing(box)
+    unbounded = 1e3 * max(spacing) * max(box["n"])
+    eps = [ONE_SIDED_MARGIN * spacing[a] for a in range(3)]
     lower, upper = [], []
     counts = {"fixed": 0, "one-sided": 0, "bounded": 0, "free": 0}
     for cp in range(nu * nv * nw):
@@ -183,9 +185,11 @@ def design_bounds(box, weights, paint_max_disp):
                 continue
             lo = [x if r["lower"][a] is None else max(x, r["lower"][a]) for a, x in enumerate(lo)]
             hi = [x if r["upper"][a] is None else min(x, r["upper"][a]) for a, x in enumerate(hi)]
-        x0 = (box["axes"][0][i], box["axes"][1][j], box["axes"][2][k])
+        x0, factor = boxmodel.design_frame(box, i, j, k)
+        lo = [x * f for x, f in zip(lo, factor)]
+        hi = [x * f for x, f in zip(hi, factor)]
         for a in range(3):
-            if hi[a] - lo[a] <= 1e-12 * max(span):
+            if hi[a] - lo[a] <= 1e-12 * unbounded:
                 lo[a] = hi[a] = 0.0          # fixed: inactive in paintedConstraint
                 counts["fixed"] += 1
             else:

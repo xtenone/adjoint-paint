@@ -8,9 +8,19 @@ constant/dynamicMeshDict, so existing cases need no extra file.
 Box model (one entry of "boxes"):
 
     name                   word, the box dictionary name in dynamicMeshDict
-    type                   "cartesian"
-    definition             "axisAligned"
-    lower, upper           [x, y, z] of the corner control points
+    type                   "cartesian" or "cylindrical"
+    definition             "axisAligned" or (cartesian only) "transformBox"
+    lower, upper           corner control points: cartesian [x, y, z]
+                           (transformBox: before the transform), cylindrical
+                           [R, theta, z] with theta in degrees (-180..180)
+                           around the z axis through origin
+    transform              transformBox only: {"translation": [x, y, z],
+                           "rotation": [x, y, z] degrees, "scale": [x, y, z]};
+                           OpenFOAM scales the lattice, then rotates it
+                           (Rz Rx Ry) and translates it
+    origin                 cylindrical only: [x, y, 0]; OpenFOAM v2512 keeps z
+                           absolute inside the box but adds origin z when
+                           mapping back, so origin z must be 0
     nCPs                   [nU, nV, nW] control points per direction
     degree                 [pU, pV, pW] B-spline degree per direction
     confineMovement        [u, v, w]: true fixes that direction for all points
@@ -19,26 +29,35 @@ Box model (one entry of "boxes"):
                            n control-point slices from that face fixed in
                            all directions
     maxDisplacement        null, or how far (case length units) any control
-                           point of the box may move per direction
+                           point of the box may move per direction (theta:
+                           arc length at the control point's radius)
     regions                list of {"i": [a, b], "j": [a, b], "k": [a, b],
                            "mode": "fixed" | "bounded",
                            "lower": [dx, dy, dz], "upper": [dx, dy, dz]}:
                            control points with a <= index <= b; "bounded"
                            limits the displacement from the initial position
                            per direction (lower <= 0 <= upper, null = no
-                           limit), so lower 0 means: only in + direction
+                           limit), so lower 0 means: only in + direction;
+                           lengths, theta as arc length
+
+The directions of displacements, bounds and confineMovement are those of
+OpenFOAM's design variables: global x y z for cartesian boxes (also when
+rotated by transformBox), R theta z for cylindrical boxes (R lower 0:
+only outward from the axis).
 
 The OpenFOAM settings above (confine*) make control points inactive; box
 maxDisplacement, paint and regions become bounds (tools/paint_to_bounds.py),
 where the strictest limit wins.
 
 Design variables (and so bounds) are ordered box by box, in this order,
-x y z per control point, control points i fastest, then j, then k.
+x y z (or R theta z) per control point, control points i fastest, then j,
+then k.
 
 Usage: boxes.py <case dir> [--write]
        prints the boxes; --write regenerates constant/dynamicMeshDict
 """
 import json
+import math
 import os
 import re
 import sys
@@ -102,14 +121,32 @@ def validate(model):
         if name in names:
             raise ValueError("box name %s used twice" % name)
         names.add(name)
-        if b.get("type", "cartesian") != "cartesian" or b.get("definition", "axisAligned") != "axisAligned":
-            raise ValueError("%s: only cartesian axisAligned boxes for now" % name)
+        kind, definition = b.get("type", "cartesian"), b.get("definition", "axisAligned")
+        if kind not in ("cartesian", "cylindrical"):
+            raise ValueError("%s: type must be cartesian or cylindrical" % name)
+        if definition not in ("axisAligned", "transformBox") or (kind == "cylindrical" and definition != "axisAligned"):
+            raise ValueError("%s: definition must be axisAligned, or transformBox for a cartesian box" % name)
         lo, hi = b.get("lower"), b.get("upper")
         for v in (lo, hi):
-            if not (isinstance(v, list) and len(v) == 3 and all(_num(x) for x in v)):
+            if not _vec(v):
                 raise ValueError("%s: lower/upper must be three numbers" % name)
         if not all(hi[a] > lo[a] for a in range(3)):
-            raise ValueError("%s: upper must be above lower in x, y and z" % name)
+            raise ValueError("%s: upper must be above lower in each direction" % name)
+        extra = {}
+        if definition == "transformBox":
+            t = b.get("transform") or {}
+            if not all(_vec(t.get(k)) for k in ("translation", "rotation", "scale")):
+                raise ValueError("%s: transform needs translation, rotation and scale, three numbers each" % name)
+            if not all(x > 0 for x in t["scale"]):
+                raise ValueError("%s: scale must be above 0" % name)
+            extra["transform"] = {k: [float(x) for x in t[k]] for k in ("translation", "rotation", "scale")}
+        if kind == "cylindrical":
+            o = b.get("origin", [0, 0, 0])
+            if not _vec(o) or o[2] != 0:
+                raise ValueError("%s: origin must be three numbers with z = 0" % name)
+            if lo[0] < 0 or lo[1] < -180 or hi[1] > 180:
+                raise ValueError("%s: R must be >= 0 and theta within -180..180 degrees" % name)
+            extra["origin"] = [float(x) for x in o]
         n, deg = b.get("nCPs"), b.get("degree", [3, 3, 3])
         if not (isinstance(n, list) and len(n) == 3 and all(isinstance(x, int) and 2 <= x <= 60 for x in n)):
             raise ValueError("%s: nCPs must be three integers from 2 to 60" % name)
@@ -136,7 +173,7 @@ def validate(model):
         if not (isinstance(regions, list) and len(regions) <= 50):
             raise ValueError("%s: at most 50 regions" % name)
         boxes.append({
-            "name": name, "type": "cartesian", "definition": "axisAligned",
+            "name": name, "type": kind, "definition": definition, **extra,
             "lower": [float(x) for x in lo], "upper": [float(x) for x in hi],
             "nCPs": n, "degree": deg, "confineMovement": cm,
             "confineBoundaryControlPoints": cbc,
@@ -151,12 +188,16 @@ def _num(x):
     return isinstance(x, (int, float)) and not isinstance(x, bool)
 
 
+def _vec(v):
+    return isinstance(v, list) and len(v) == 3 and all(_num(x) for x in v)
+
+
 def _bool(v):
     return v in (True, "true", "on", "yes", 1)
 
 
 def from_dynamic_mesh_dict(path):
-    """Model from an existing dynamicMeshDict (cartesian axisAligned boxes)."""
+    """Model from an existing dynamicMeshDict."""
     d = foamdict.parse_file(path)
     coeffs = d.get("volumetricBSplinesMotionSolverCoeffs")
     if not isinstance(coeffs, dict):
@@ -165,8 +206,9 @@ def from_dynamic_mesh_dict(path):
     for name, b in coeffs.items():
         if not isinstance(b, dict):
             continue
-        if b.get("type") != "cartesian" or b.get("controlPointsDefinition") != "axisAligned":
-            raise ValueError("box %s: only cartesian axisAligned boxes are supported" % name)
+        kind, definition = b.get("type"), b.get("controlPointsDefinition")
+        if kind not in ("cartesian", "cylindrical") or definition not in ("axisAligned", "transformBox"):
+            raise ValueError("box %s: type %s with %s is not supported" % (name, kind, definition))
         slices = {}
         for f, key in SLICE_KEYS.items():
             layers = b.get(key, [])
@@ -174,10 +216,16 @@ def from_dynamic_mesh_dict(path):
             if any(not all(_bool(v) for v in layer) for layer in layers):
                 raise ValueError("box %s: %s with partly free layers is not supported" % (name, key))
             slices[f] = len(layers)
+        lower, upper = [float(x) for x in b["lowerCpBounds"]], [float(x) for x in b["upperCpBounds"]]
+        extra = {}
+        if kind == "cylindrical":
+            lower[1], upper[1] = (round(math.degrees(x), 6) for x in (lower[1], upper[1]))
+            extra["origin"] = [float(x) for x in b["origin"]]
+        if definition == "transformBox":
+            extra["transform"] = {k: [float(x) for x in b[k]] for k in ("translation", "rotation", "scale")}
         boxes.append({
-            "name": name, "type": "cartesian", "definition": "axisAligned",
-            "lower": [float(x) for x in b["lowerCpBounds"]],
-            "upper": [float(x) for x in b["upperCpBounds"]],
+            "name": name, "type": kind, "definition": definition, **extra,
+            "lower": lower, "upper": upper,
             "nCPs": [int(b["nCPs" + c]) for c in "UVW"],
             "degree": [int(b["degree" + c]) for c in "UVW"],
             "confineMovement": [_bool(b.get("confine%sMovement" % c, False)) for c in "UVW"],
@@ -196,7 +244,7 @@ def load(case):
 
 
 def _fmt(x):
-    return "%.9g" % x
+    return "%.12g" % x
 
 
 def to_dynamic_mesh_dict(model):
@@ -219,14 +267,24 @@ volumetricBSplinesMotionSolverCoeffs
 """]
     tf = lambda v: "true" if v else "false"  # noqa: E731
     for b in model["boxes"]:
+        vec = lambda v: "(%s)" % " ".join(_fmt(x) for x in v)  # noqa: E731
+        lower, upper = list(b["lower"]), list(b["upper"])
+        cyl = b["type"] == "cylindrical"
+        if cyl:   # (R theta z), theta in radians
+            lower[1], upper[1] = math.radians(lower[1]), math.radians(upper[1])
         lines = [
-            "type    cartesian;",
+            "type    %s;" % b["type"],
+            *(["origin  %s;" % vec(b["origin"])] if cyl else []),
             *("nCPs%s   %d;" % (c, b["nCPs"][a]) for a, c in enumerate("UVW")),
             *("degree%s %d;" % (c, b["degree"][a]) for a, c in enumerate("UVW")),
             "",
-            "controlPointsDefinition axisAligned;",
-            "lowerCpBounds           (%s);" % " ".join(_fmt(x) for x in b["lower"]),
-            "upperCpBounds           (%s);" % " ".join(_fmt(x) for x in b["upper"]),
+            "controlPointsDefinition %s;" % b["definition"],
+            "lowerCpBounds           %s;" % vec(lower),
+            "upperCpBounds           %s;" % vec(upper),
+        ]
+        if b["definition"] == "transformBox":
+            lines += ["%-23s %s;" % (k, vec(b["transform"][k])) for k in ("translation", "rotation", "scale")]
+        lines += [
             "",
             *("confine%sMovement %s;" % (c, tf(b["confineMovement"][a])) for a, c in enumerate("UVW")),
             "confineBoundaryControlPoints %s;" % tf(b["confineBoundaryControlPoints"]),
@@ -245,14 +303,88 @@ def knots(n_cps, degree):
     return [0.0] * (degree + 1) + [(k + 1) / (inner + 1) for k in range(inner)] + [1.0] * (degree + 1)
 
 
+def rotation(deg):
+    """OpenFOAM's transformBox rotation R = Rz Rx Ry (angles in degrees), row-major."""
+    cx, cy, cz = (math.cos(math.radians(a)) for a in deg)
+    sx, sy, sz = (math.sin(math.radians(a)) for a in deg)
+    rx = [[1, 0, 0], [0, cx, -sx], [0, sx, cx]]
+    ry = [[cy, 0, sy], [0, 1, 0], [-sy, 0, cy]]
+    rz = [[cz, -sz, 0], [sz, cz, 0], [0, 0, 1]]
+    mul = lambda a, b: [[sum(a[i][k] * b[k][j] for k in range(3)) for j in range(3)] for i in range(3)]  # noqa: E731
+    return mul(mul(rz, rx), ry)
+
+
 def lattice(b):
-    """Box as used by the mapping code: axes (CP coordinates per direction) and knots."""
-    n, lo, hi = b["nCPs"], b["lower"], b["upper"]
-    return {
+    """Box as used by the mapping code.
+
+    axes: control-point coordinates per direction in the box's local frame,
+    where the lattice is axis-aligned and the B-spline mapping separates per
+    direction (transformBox: before the transform; cylindrical: R, theta in
+    radians, z); knots per direction.
+    """
+    n, lo, hi = b["nCPs"], list(b["lower"]), list(b["upper"])
+    if b["type"] == "cylindrical":
+        lo[1], hi[1] = math.radians(lo[1]), math.radians(hi[1])
+    lat = {
         "name": b["name"], "n": n, "degree": b["degree"], "model": b,
         "axes": [[lo[a] + (hi[a] - lo[a]) * i / (n[a] - 1) for i in range(n[a])] for a in range(3)],
         "knots": [knots(n[a], b["degree"][a]) for a in range(3)],
     }
+    if b["definition"] == "transformBox":
+        lat["R"] = rotation(b["transform"]["rotation"])
+    return lat
+
+
+def to_local(lat, x):
+    """Global point -> local frame of lattice(b)."""
+    b = lat["model"]
+    if b["type"] == "cylindrical":
+        o = b["origin"]
+        return [math.hypot(x[0] - o[0], x[1] - o[1]), math.atan2(x[1] - o[1], x[0] - o[0]), x[2]]
+    if b["definition"] == "transformBox":
+        t, s, r = b["transform"]["translation"], b["transform"]["scale"], lat["R"]
+        d = [x[a] - t[a] for a in range(3)]
+        return [sum(r[k][a] * d[k] for k in range(3)) / s[a] for a in range(3)]   # R^T d / scale
+    return list(x)
+
+
+def to_global(lat, p):
+    """Local frame of lattice(b) -> global point."""
+    b = lat["model"]
+    if b["type"] == "cylindrical":
+        o = b["origin"]
+        return [p[0] * math.cos(p[1]) + o[0], p[0] * math.sin(p[1]) + o[1], p[2]]
+    if b["definition"] == "transformBox":
+        t, s, r = b["transform"]["translation"], b["transform"]["scale"], lat["R"]
+        q = [p[a] * s[a] for a in range(3)]
+        return [sum(r[a][k] * q[k] for k in range(3)) + t[a] for a in range(3)]
+    return list(p)
+
+
+def inside(lat, x):
+    p = to_local(lat, x)
+    return all(lat["axes"][a][0] <= p[a] <= lat["axes"][a][-1] for a in range(3))
+
+
+def design_frame(lat, i, j, k):
+    """Initial position of control point (i, j, k) in design-variable
+    coordinates, and the factors turning a length into a displacement of
+    each design variable (cylindrical theta: 1/R)."""
+    p = [lat["axes"][0][i], lat["axes"][1][j], lat["axes"][2][k]]
+    if lat["model"]["type"] == "cylindrical":
+        dr = lat["axes"][0][-1] - lat["axes"][0][0]
+        r = max(p[0], dr / (lat["n"][0] - 1))   # on the axis: as one spacing out
+        return p, [1.0, 1.0 / r, 1.0]
+    return to_global(lat, p), [1.0, 1.0, 1.0]
+
+
+def design_spacing(lat):
+    """Control-point spacing per design-variable direction."""
+    sp = [(lat["axes"][a][-1] - lat["axes"][a][0]) / (lat["n"][a] - 1) for a in range(3)]
+    b = lat["model"]
+    if b["definition"] == "transformBox":   # global x y z: the finest spacing
+        return [min(sp[a] * b["transform"]["scale"][a] for a in range(3))] * 3
+    return sp
 
 
 def main():
