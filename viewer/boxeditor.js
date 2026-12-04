@@ -2,6 +2,7 @@
 // their control-point lattices, lets the user edit them and stores them as
 // cases/<case>/boxes.json (tools/boxes.py turns that into dynamicMeshDict).
 import * as THREE from 'three';
+import { TransformControls } from './vendor/TransformControls.js';
 
 const FACES = ['uMin', 'uMax', 'vMin', 'vMax', 'wMin', 'wMax'];
 const COL_FREE = new THREE.Color('#3987e5');
@@ -202,6 +203,69 @@ export function createBoxEditor(ctx) {
   let rsel = 0;              // selected region of the selected box
 
   const scale = () => ctx.getData().unitScale || 1;   // display units per case unit
+
+  // ------------------------------------------------------------ move in 3D
+  // A gizmo on the selected box's centre; dragging it shifts the box
+  // (corners, transformBox translation, or cylinder axis and z range).
+  const gizmo = new TransformControls(ctx.camera, ctx.domElement);
+  gizmo.setSpace('world');
+  const handle = new THREE.Object3D();
+  scene.add(handle);
+  scene.add(gizmo.getHelper());
+  let dragStart = null;      // { pos, box snapshot }
+
+  // centre of a box; for a cylinder the point on its axis halfway up
+  function boxCentre(b) {
+    const L = lattice(b), mid = L.axes.map((ax) => (ax[0] + ax[ax.length - 1]) / 2);
+    return isCyl(b) ? [b.origin[0], b.origin[1], mid[2]] : L.toGlobal(mid);
+  }
+
+  function placeGizmo() {
+    const on = !!model && editable && $('boxMove').checked;
+    if (!on) { gizmo.detach(); return; }
+    handle.position.set(...boxCentre(model.boxes[sel]).map((x) => x * scale()));
+    handle.updateMatrixWorld();
+    gizmo.attach(handle);
+  }
+
+  function shiftBox(b, from, d) {
+    if (isCyl(b)) {
+      b.origin = [from.origin[0] + d[0], from.origin[1] + d[1], 0];
+      b.lower = [from.lower[0], from.lower[1], from.lower[2] + d[2]];
+      b.upper = [from.upper[0], from.upper[1], from.upper[2] + d[2]];
+    } else if (b.definition === 'transformBox') {
+      b.transform.translation = from.transform.translation.map((x, a) => x + d[a]);
+    } else {
+      b.lower = from.lower.map((x, a) => x + d[a]);
+      b.upper = from.upper.map((x, a) => x + d[a]);
+    }
+  }
+
+  gizmo.addEventListener('dragging-changed', (e) => {
+    ctx.controls.enabled = !e.value;
+    const b = model && model.boxes[sel];
+    if (!b) return;
+    if (e.value) {
+      dragStart = { pos: handle.position.clone(), box: JSON.parse(JSON.stringify(b)) };
+      return;
+    }
+    if (!dragStart) return;
+    // round what moved to 6 significant digits, as typed values would be
+    const r = (v) => v.map((x) => +x.toPrecision(6));
+    if (isCyl(b)) { b.origin = r(b.origin); b.lower = r(b.lower); b.upper = r(b.upper); }
+    else if (b.definition === 'transformBox') b.transform.translation = r(b.transform.translation);
+    else { b.lower = r(b.lower); b.upper = r(b.upper); }
+    dragStart = null;
+    changed();
+    fillForm();
+    placeGizmo();
+  });
+  gizmo.addEventListener('objectChange', () => {
+    if (!dragStart) return;
+    const d = handle.position.clone().sub(dragStart.pos).divideScalar(scale()).toArray();
+    shiftBox(model.boxes[sel], dragStart.box, d);
+    rebuild3D();
+  });
   const unit = () => ctx.getData().unit;
 
   function state(msg) { $('boxState').textContent = msg; }
@@ -217,7 +281,15 @@ export function createBoxEditor(ctx) {
     pickables = [];
     if (!model) return;
     const s = scale();
+    // paint weights of all control points, if they belong to these boxes
+    let weights = ctx.paintWeights();
+    const total = model.boxes.reduce((n, b) => n + b.nCPs[0] * b.nCPs[1] * b.nCPs[2], 0);
+    if (weights && weights.length !== total) weights = undefined;   // boxes just changed: refreshed shortly
+    let off = 0;
     model.boxes.forEach((b, bi) => {
+      const n = b.nCPs[0] * b.nCPs[1] * b.nCPs[2];
+      const w = weights ? weights.subarray(off, off + n) : null;
+      off += n;
       const L = lattice(b);
       const seg = [];
       for (const line of boxEdges(L)) for (let q = 0; q + 1 < line.length; q++) seg.push(...line[q], ...line[q + 1]);
@@ -230,7 +302,7 @@ export function createBoxEditor(ctx) {
       const [nu, nv, nw] = b.nCPs;
       const pos = new Float32Array(nu * nv * nw * 3), col = new Float32Array(nu * nv * nw * 3);
       const ijk = [];
-      const { lo: blo, hi: bhi } = designBounds(b, null, 0);
+      const { lo: blo, hi: bhi } = designBounds(b, w, ctx.paintMax() || 1);
       let c = 0;
       for (let k = 0; k < nw; k++) for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) {
         pos.set(L.toGlobal([L.axes[0][i], L.axes[1][j], L.axes[2][k]]).map((x) => x * s), 3 * c);
@@ -305,7 +377,7 @@ export function createBoxEditor(ctx) {
     $('bMaxDisp').value = b.maxDisplacement == null ? '' : +(b.maxDisplacement * s).toPrecision(6);
     $('bMaxDisp').disabled = !editable;
     fillRegion();
-    for (const id of ['bName', 'bType', 'bDef', 'bBoundary', 'boxAdd', 'boxFromPaint', 'fpSpans', 'fpReplace', 'boxDel', 'boxSave', 'boxGen', 'boxDl']) $(id).disabled = !editable;
+    for (const id of ['bName', 'bType', 'bDef', 'boxMove', 'bBoundary', 'boxAdd', 'boxFromPaint', 'fpSpans', 'fpReplace', 'boxDel', 'boxSave', 'boxGen', 'boxDl']) $(id).disabled = !editable;
     $('boxDel').disabled = !editable || model.boxes.length < 2;
     $('boxGen').hidden = caseId.startsWith('stl.');   // STL projects: export in the STL panel
     info();
@@ -379,6 +451,7 @@ export function createBoxEditor(ctx) {
   }
 
   function changed() {
+    if (!dragStart) placeGizmo();
     dirty = true;
     state('Niet opgeslagen wijzigingen.');
     rebuild3D();
@@ -520,7 +593,8 @@ export function createBoxEditor(ctx) {
       state('Naam: begin met een letter, alleen letters, cijfers en _, en uniek.');
     }
   });
-  $('boxSel').addEventListener('change', (e) => { sel = +e.target.value; rsel = 0; rebuild3D(); fillForm(); });
+  $('boxSel').addEventListener('change', (e) => { sel = +e.target.value; rsel = 0; rebuild3D(); fillForm(); placeGizmo(); });
+  $('boxMove').addEventListener('change', (e) => { if (e.target.checked) ctx.onMoveMode(); placeGizmo(); });
   $('showLattice').addEventListener('change', rebuild3D);
 
   $('boxAdd').addEventListener('click', () => {
@@ -646,6 +720,7 @@ export function createBoxEditor(ctx) {
     }
     rebuild3D();
     fillForm();
+    placeGizmo();
   }
 
   return {
@@ -654,6 +729,9 @@ export function createBoxEditor(ctx) {
     lattices: () => (model ? model.boxes.map(lattice) : null),
     boxes: () => (model ? model.boxes : null),
     dirty: () => dirty,
+    refresh: () => rebuild3D(),
+    dragging: () => gizmo.dragging,
+    stopMove: () => { $('boxMove').checked = false; placeGizmo(); },
     clear: () => { model = null; group.clear(); pickables = []; },
   };
 }

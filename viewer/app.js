@@ -32,11 +32,13 @@ controls.enableDamping = true;
 
 // Morphing boxes: shown in the scene, edited in the panel (viewer/boxeditor.js)
 const boxEditor = createBoxEditor({
-  $, nl, scene, camera,
+  $, nl, scene, camera, controls, domElement: renderer.domElement,
+  onMoveMode: () => setTool('view'),   // the gizmo works with the left button
   getData: () => data,
   modelRadius: () => modelRadius,
   getPaint: () => paint,
   paintMax: () => paintMax(),
+  paintWeights: () => paintWeights(),
   onBoxesChanged: () => boxesChanged(),
 });
 
@@ -443,7 +445,7 @@ function buildSupport() {
 let supportTimer = null;
 function boxesChanged() {
   clearTimeout(supportTimer);
-  supportTimer = setTimeout(() => { buildSupport(); updateColors(); }, 250);
+  supportTimer = setTimeout(() => { buildSupport(); updateColors(); boxEditor.refresh(); }, 250);
 }
 
 // maxDisplacement of system/paintDict (case units), null without one
@@ -453,23 +455,34 @@ function paintMax() {
   return B && B.maxDisplacement ? B.maxDisplacement / (data.unitScale || 1) : null;
 }
 
-function effectiveAllowed() {
-  const out = effectiveBuf, a = paint.allowed;
-  const boxes = boxEditor.boxes();
-  const painted = a.some((v) => v > 0);
-  const limited = boxes && boxes.some((b) => b.maxDisplacement != null || (b.regions || []).length);
-  if (!support || (!painted && !limited)) { out.fill(1); return out; }  // unrestricted
-  // paint averaged onto the control points (weighted by their basis)
-  let weights = null;
-  if (painted) {
-    const num = new Float64Array(supportCPs), den = new Float64Array(supportCPs);
-    for (let v = 0; v < data.nPoints; v++) {
-      const s = support[v];
-      if (!s) continue;
-      for (let k = 0; k < s.cp.length; k++) { num[s.cp[k]] += s.w[k] * a[v]; den[s.cp[k]] += s.w[k]; }
+// Paint weight per control point (all boxes, design-variable order), as
+// control_point_weights() in tools/paint_to_bounds.py: 0 unless the control
+// point touches the painted surface (basis >= TOUCH_MIN at a point painted
+// >= FIXED_BELOW), else the basis-weighted mean paint of the painted points
+// it moves. null when nothing is painted.
+const TOUCH_MIN = 0.01;
+function paintWeights() {
+  const a = paint.allowed;
+  if (!support || !a.some((v) => v > 0)) return null;
+  const num = new Float64Array(supportCPs), den = new Float64Array(supportCPs), touch = new Float64Array(supportCPs);
+  for (let v = 0; v < data.nPoints; v++) {
+    const s = support[v];
+    if (!s || a[v] < FIXED_BELOW) continue;
+    for (let k = 0; k < s.cp.length; k++) {
+      const c = s.cp[k];
+      num[c] += s.w[k] * a[v]; den[c] += s.w[k];
+      if (s.w[k] > touch[c]) touch[c] = s.w[k];
     }
-    weights = num.map((n, c) => (den[c] > 1e-12 ? n / den[c] : 0));
   }
+  return num.map((n, c) => (touch[c] >= TOUCH_MIN ? n / den[c] : 0));
+}
+
+function effectiveAllowed() {
+  const out = effectiveBuf;
+  const boxes = boxEditor.boxes();
+  const weights = paintWeights();
+  const limited = boxes && boxes.some((b) => b.maxDisplacement != null || (b.regions || []).length);
+  if (!support || (!weights && !limited)) { out.fill(1); return out; }  // unrestricted
   // per control point: how far it may move, as tools/paint_to_bounds.py
   const allow = new Float64Array(supportCPs);
   if (boxes) {
@@ -538,6 +551,7 @@ function updateBrushLabels() {
 
 function setTool(name) {
   tool = name;
+  if (name !== 'view') boxEditor.stopMove();
   for (const b of document.querySelectorAll('.seg button')) b.classList.toggle('on', b.dataset.tool === name);
   const painting = name !== 'view';
   $('brush').hidden = !painting;
@@ -640,6 +654,7 @@ function fillAll(value) {
 }
 
 function scheduleSave() {
+  boxEditor.refresh();   // lattice colours follow the paint
   if (!api) {
     $('saveState').textContent = $('case').value.startsWith('archive/')
       ? 'Archief: verf wordt niet opgeslagen.' : 'Niet opgeslagen: deze pagina draait zonder viewer-server.';
@@ -781,6 +796,7 @@ async function loadCase(id) {
   showProject(id);
   $('expState').textContent = '';
   buildSupport();
+  boxEditor.refresh();
   buildCharts();
   buildTable();
   updateBrushLabels();
@@ -911,6 +927,6 @@ async function init() {
 }
 
 // for checks from the browser console / tests
-window.adjointPaint = { effectiveAllowed: () => Array.from(effectiveAllowed()) };
+window.adjointPaint = { effectiveAllowed: () => Array.from(effectiveAllowed()), paintWeights: () => Array.from(paintWeights() || []) };
 
 init();
