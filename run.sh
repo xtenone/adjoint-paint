@@ -4,14 +4,15 @@
 #
 # Uses an OpenFOAM installation that is already sourced in this shell
 # (WM_PROJECT_DIR set), else the official container through podman or docker.
-# Force a choice with ENGINE=native|podman|docker.
+# Force a choice with ENGINE=native|podman|docker; IMAGE=... picks another
+# container image (e.g. a newer OpenFOAM).
 #
 # Cases with an Allrun.pre (mesh generation) get their paint turned into
 # control-point bounds between Allrun.pre and Allrun; that step runs on the
 # host because the OpenFOAM image has no Python.
 set -e
 cd "$(dirname "$0")"
-IMAGE=docker.io/opencfd/openfoam-default:2512
+IMAGE=${IMAGE:-docker.io/opencfd/openfoam-default:2512}
 NAME=$(basename "${1:?usage: ./run.sh cases/<case>}")
 if [ -z "$ENGINE" ]; then
     if [ -n "$WM_PROJECT_DIR" ]; then
@@ -25,8 +26,8 @@ fi
 if [ "$ENGINE" = native ]; then
     [ -n "$WM_PROJECT_DIR" ] || { echo "run.sh: ENGINE=native but no OpenFOAM sourced" >&2; exit 1; }
     case "$WM_PROJECT_VERSION" in
-        *2512*) ;;
-        *) echo "run.sh: warning: OpenFOAM $WM_PROJECT_VERSION, the cases are set up for v2512" >&2 ;;
+        *2512*|*2606*) ;;
+        *) echo "run.sh: warning: OpenFOAM $WM_PROJECT_VERSION, the cases are tested with v2512 and v2606" >&2 ;;
     esac
     echo "run.sh: native OpenFOAM $WM_PROJECT_VERSION"
 else
