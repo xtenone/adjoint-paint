@@ -1,0 +1,12 @@
+# OpenFOAM v2606 (ESI) image for ./run.sh, from OpenCFD's Ubuntu packages
+# (there is no official v2606 container image):
+#   podman build -t localhost/openfoam-default:2606 deploy/openfoam-v2606
+#   IMAGE=localhost/openfoam-default:2606 ./run.sh cases/pipe-bend
+FROM docker.io/library/ubuntu:24.04
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl \
+ && curl -fsSL https://dl.openfoam.com/add-debian-repo.sh | bash \
+ && apt-get update && apt-get install -y --no-install-recommends openfoam2606-default \
+ && rm -rf /var/lib/apt/lists/*
+# login shells (bash -l, as run.sh uses) get the OpenFOAM environment
+RUN echo '. /usr/lib/openfoam/openfoam2606/etc/bashrc' > /etc/profile.d/openfoam.sh
