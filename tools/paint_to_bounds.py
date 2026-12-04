@@ -2,13 +2,15 @@
 """Turn the 'allowed' paint and the box limits of a case into control-point bounds.
 
 The paint (cases/<case>/paint.json, one weight in [0, 1] per point of the
-painted patch, as stored by the viewer) is averaged onto the control points
-of the volumetric B-spline morphing box, each surface point weighted by the
-basis function of the control point at that point. A control point with
-weight w may then move at most w * maxDisplacement from its initial position
-in each direction. Control points that influence no painted point get w = 0.
-An 'allowed' channel that is zero everywhere counts as not painted.
-Control points below FIXED_BELOW are fixed exactly (inactive).
+painted patch, as stored by the viewer) decides which control points of the
+volumetric B-spline morphing boxes may move: those that touch the painted
+surface, i.e. whose basis function is at least TOUCH_MIN at some painted
+point (paint >= FIXED_BELOW). All other control points are fixed exactly
+(inactive). A touching control point gets the basis-weighted mean paint w
+of the painted points it moves (unpainted points do not dilute it) and may
+move at most w * maxDisplacement from its initial position in each
+direction. An 'allowed' channel that is zero everywhere counts as not
+painted.
 
 The result is written to system/paintBounds, which optimisationDict includes
 if present: absolute bounds per design variable for the "painted"
@@ -111,11 +113,14 @@ inside = boxmodel.inside
 
 # ---------------------------------------------------------------- main
 def control_point_weights(box, points, allowed):
+    """Paint weight per control point: 0 unless it touches the painted
+    surface (see the module docstring)."""
     nu, nv, nw = box["n"]
     num = [0.0] * (nu * nv * nw)
     den = [0.0] * (nu * nv * nw)
+    touch = [0.0] * (nu * nv * nw)
     for pt, a in zip(points, allowed):
-        if not inside(box, pt):
+        if a < FIXED_BELOW or not inside(box, pt):
             continue
         u = parametric(box, pt)
         bu, bv, bw = (basis(u[k], box["n"][k], box["degree"][k], box["knots"][k]) for k in range(3))
@@ -132,14 +137,18 @@ def control_point_weights(box, points, allowed):
                     cp = i + j * nu + k * nu * nv
                     num[cp] += b * a
                     den[cp] += b
-    return [n / d if d > 1e-12 else 0.0 for n, d in zip(num, den)]
+                    touch[cp] = max(touch[cp], b)
+    return [n / d if t >= TOUCH_MIN else 0.0 for n, d, t in zip(num, den, touch)]
 
 
-# Control points with less paint weight than this are fixed: zero-width
-# bounds, which src/paintedConstraint turns into inactive design variables.
-# Below 5 % (at most 0.05 * maxDisplacement) the weight is mostly paint
-# smeared in from neighbouring regions.
+# Paint below this counts as not painted (airbrush overspray); control points
+# with a weight below it are fixed: zero-width bounds, which
+# src/paintedConstraint turns into inactive design variables.
 FIXED_BELOW = 0.05
+# A control point touches the paint when its (trivariate) basis function is
+# at least this at some painted point: about 1.4 control-point spacings from
+# it for cubic B-splines, instead of the 2 where the basis reaches zero.
+TOUCH_MIN = 0.01
 
 
 def effective_weight(w):
