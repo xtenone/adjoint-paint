@@ -122,11 +122,13 @@ Shift or the *Gum* toggle erases. Paint is saved automatically.
 
 The shape is moved by one or more volumetric B-spline boxes. The viewer's
 *Vervormingsboxen* panel shows them with their control-point lattice (blue:
-may move, orange: some directions confined, grey: fixed; hover for
-(i, j, k)) and edits, per box: corners, number of control points and
-B-spline degree per direction, confined directions, the fixed outer layer
-and the number of fixed slices from each face. It warns when boxes overlap
-(OpenFOAM adds their displacements) and when surface points lie in no box.
+may move, orange: some directions confined, grey: fixed, all including the
+paint; hover for (i, j, k) and the bounds) and edits, per box: corners,
+number of control points and B-spline degree per direction, confined
+directions, the fixed outer layer and the number of fixed slices from each
+face. *Box verplaatsen in 3D* puts arrows on the selected box to drag it
+(a cylinder by its axis). It warns when boxes overlap (OpenFOAM adds their
+displacements) and when surface points lie in no box.
 
 Per box there are also limits on how far control points may move: a
 maximum displacement for the whole box, and regions of the lattice (ranges
@@ -203,10 +205,13 @@ or `--zip <file>`.
 The shape is parametrised by a volumetric B-spline morphing box, so paint
 cannot act per surface point; it acts per control point:
 
-1. `paint_to_bounds.py` (also applying the box limits above) averages the
-   *allowed* paint onto each control point,
-   weighted by the control point's basis function at each painted point
-   (`w`, 0..1). A control point may move at most `w * maxDisplacement`
+1. `paint_to_bounds.py` (also applying the box limits above) activates the
+   control points that touch the painted surface: their basis function is
+   at least 1 % at some point painted 5 % or more (cubic B-splines: up to
+   about 1.4 control-point spacings away). All other control points are
+   fixed. A touching control point gets the basis-weighted mean paint `w`
+   (0..1) of the painted points it moves, so unpainted surface next to the
+   paint does not weaken it, and may move at most `w * maxDisplacement`
    (`system/paintDict`) per direction from its initial position. Nothing
    painted means unrestricted.
 2. `src/paintedConstraint` keeps OpenFOAM's own non-overlapping bounds
@@ -216,13 +221,13 @@ cannot act per surface point; it acts per control point:
    then `Allrun`, which builds the library and passes it to the solver
    (`-lib`).
 
-Control points with less than 5 % weight are fixed exactly: the constraint
-removes them from the active design variables, so the optimiser does not
-carry them (near-zero-width bounds instead made ISQP's interior-point solve
-crawl).
+Fixed control points are fixed exactly: the constraint removes them from
+the active design variables, so the optimiser does not carry them
+(near-zero-width bounds instead made ISQP's interior-point solve crawl).
 
-Because each control point influences a region several control-point
-spacings wide, the paint is blurred; the viewer's colour mode *Toegestaan,
+Because each control point moves a region several control-point spacings
+wide, the active control points at the edge of the paint also move some
+unpainted surface next to it; the viewer's colour mode *Toegestaan,
 effectief* shows what the optimisation actually gets. A denser grid would
 sharpen it, but on the spheres a 27x15x15 grid folded the mesh behind the
 growing tail (with and without paint) and made each cycle ~4.5x slower, so
@@ -233,4 +238,5 @@ the cases use 14x8x8. *Priority* paint is stored but not used yet.
 GPL-3.0 (see `LICENSE`). The files under `cases/sbend-tutorial/` are taken
 from the OpenFOAM (ESI, v2506) tutorials, which are also GPL-3.0; the
 cases run on v2512.
-`viewer/vendor/` contains three.js (MIT, see `viewer/vendor/three-LICENSE`).
+`viewer/vendor/` contains three.js r170 with its OrbitControls and
+TransformControls (MIT, see `viewer/vendor/three-LICENSE`).
