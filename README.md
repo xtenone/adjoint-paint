@@ -20,7 +20,7 @@ podman/docker, in which case the official container
 
 `./run.sh` uses a sourced OpenFOAM if there is one (`WM_PROJECT_DIR` set),
 else podman, else docker; `ENGINE=native|podman|docker ./run.sh ...` forces
-it. A native run builds the constraint library into your
+it, and `IMAGE=...` picks another container image. A native run builds the constraint library into your
 `$FOAM_USER_LIBBIN`. With docker, files the container writes in `cases/`
 belong to root. The viewer shows nothing until a case has been run and
 exported.
@@ -35,6 +35,16 @@ differences between machines are carried through the optimisation (repeat
 runs on one machine already differ by about 1e-7). For the sphere, the first
 cycle is also a physics check: Cd = 1.0955 at Re = 100, against about 1.09 in
 the literature.
+
+OpenFOAM v2606 gives the same results: `pipe-bend`, `sphere-drag` and
+`sphere-rear` pass with differences of at most 3e-7, and the
+`paintedConstraint` library builds unchanged; run times are the same within
+a few per cent (`sphere-drag`: 1636 s on v2606, 1672 s on v2512). There is
+no official v2606 container image; `deploy/openfoam-v2606/Containerfile`
+builds one from OpenCFD's Ubuntu packages:
+
+    podman build -t localhost/openfoam-default:2606 deploy/openfoam-v2606
+    IMAGE=localhost/openfoam-default:2606 ./run.sh cases/sphere-drag
 
 Run times on an 8-core laptop-class CPU (Ryzen 7 4800U, 6 processes):
 
